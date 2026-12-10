@@ -61,6 +61,8 @@ L'icône près de l'horloge change de couleur selon l'état :
 - **Corriger la journée…** (clic droit, ou *Corriger…* dans la fenêtre du jour), pour aujourd'hui ou un jour passé :
   - *Déroulé* : la journée par plages ; sélectionner une ou plusieurs plages puis *Réattribuer…* les met
     sur un autre projet (oubli de changement, erreur de classement) ;
+    *Supprimer la tranche…* ne compte plus du tout ce temps (PC resté allumé, pause oubliée) : la tranche
+    devient une saisie « Hors suivi », à supprimer dans *Discussions et pauses* pour rétablir le temps ;
   - *Discussions et pauses* : modifier (projet, nature, note, début, fin ou durée) ou supprimer n'importe
     quelle saisie, en ajouter une ; par ex. renommer « 112110 » en « Mandat 112110 » ;
   - *Corrections* : les plages réattribuées ; en supprimer une rétablit le classement d'origine ;

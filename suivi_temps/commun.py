@@ -386,6 +386,18 @@ def reprendre_suivi(quand: datetime | None = None) -> tuple[datetime, datetime] 
     return debut, fin
 
 
+NOTE_TRANCHE_SUPPRIMEE = 'Tranche supprimée'
+
+
+def supprimer_tranche(debut: datetime, fin: datetime) -> bool:
+    """Le temps sur l'ordinateur dans la tranche n'est plus compté : saisie « Hors suivi »
+    (visible et supprimable dans les saisies pour rétablir le temps)."""
+    if fin <= debut:
+        return False
+    ajouter_saisie(debut, fin, HORS_SUIVI, HORS_SUIVI, NOTE_TRANCHE_SUPPRIMEE)
+    return True
+
+
 def clore_pause_veille(maintenant: datetime | None = None) -> tuple[datetime, datetime] | None:
     """Une pause ne déborde pas sur le jour suivant : close à 23:59:59 du jour où elle a commencé."""
     debut = lire_pause_en_cours()
