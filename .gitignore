@@ -1,0 +1,6 @@
+# Relevés personnels : titres de fenêtres, discussions, projets (restent sur le poste)
+donnees/
+# Rapports générés
+rapports/
+# Lanceurs générés par Installer.ps1 (contiennent le chemin local)
+lancer-*.vbs
