@@ -6,6 +6,10 @@ Fichiers (dans donnees/, mêmes formats que la version PowerShell, l'historique 
   en-cours.json           discussion démarrée, pas encore terminée
   projets.csv             périodes « je travaille sur » terminées : Debut;Fin;Projet
   projet-en-cours.json    période « je travaille sur » en cours
+  corrections.csv         plages réattribuées après coup à un autre projet : Debut;Fin;Projet
+  pause-en-cours.json     suivi mis en pause (à la reprise, devient une saisie « Hors suivi » de manuel.csv)
+Les relevés et projets.csv ne sont jamais réécrits ; manuel.csv et corrections.csv peuvent l'être
+(modification ou suppression d'une ligne), au même format.
 """
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ import shutil
 import sys
 import zlib
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 try:  # Le module "regex" accepte la syntaxe .NET des règles existantes (look-behind variable, (?<nom>…))
@@ -50,6 +54,10 @@ FICHIER_MANUEL = DONNEES / 'manuel.csv'
 FICHIER_EN_COURS = DONNEES / 'en-cours.json'
 FICHIER_PROJETS = DONNEES / 'projets.csv'
 FICHIER_PROJET_EN_COURS = DONNEES / 'projet-en-cours.json'
+FICHIER_CORRECTIONS = DONNEES / 'corrections.csv'
+FICHIER_PAUSE = DONNEES / 'pause-en-cours.json'
+ENTETE_MANUEL = ['Debut', 'Fin', 'Tache', 'Nature', 'Note']
+ENTETE_PERIODES = ['Debut', 'Fin', 'Projet']
 
 FORMAT_DATE = '%Y-%m-%dT%H:%M:%S'
 SEUIL_INACTIF = 900  # s sans clavier ni souris au-delà desquelles on est « absent »
@@ -64,8 +72,9 @@ TACHES_OUTILS = {'Non classé', 'Mails', 'Navigateur web', 'Claude', 'PDF',
 # Pauses et toilettes : comptées dans le temps de travail, mais sur une ligne à part
 NATURES_PAUSE = {'Pause', 'Toilettes'}
 CATEGORIE_PAUSE = 'Pauses'
-# Absences personnelles : effacent le relevé de la période sans compter de temps
-NATURES_HORS_TRAVAIL = {'Personnel'}
+# Absences personnelles et suivi en pause : effacent le relevé de la période sans compter de temps
+HORS_SUIVI = 'Hors suivi'
+NATURES_HORS_TRAVAIL = {'Personnel', HORS_SUIVI}
 
 SANS_PROJET = 'Sans projet identifié'
 
@@ -121,6 +130,39 @@ def ajouter_ligne_csv(chemin: Path, entete: list[str], valeurs: list) -> None:
         if nouveau:
             w.writerow(entete)
         w.writerow(['' if v is None else str(v).replace('\r', ' ').replace('\n', ' ') for v in valeurs])
+
+
+def _lire_lignes(chemin: Path) -> tuple[list[str], list[list[str]]]:
+    """En-tête et lignes brutes d'un CSV « ; » (pour le réécrire sans rien perdre)."""
+    try:
+        texte = chemin.read_text(encoding='utf-8-sig')
+    except FileNotFoundError:
+        return [], []
+    lignes = list(csv.reader(io.StringIO(texte, newline=''), delimiter=';'))
+    return (lignes[0], lignes[1:]) if lignes else ([], [])
+
+
+def _reecrire_csv(chemin: Path, entete: list[str], lignes: list[list[str]]) -> None:
+    """Réécrit un CSV au même format qu'ajouter_ligne_csv (BOM, « ; », CRLF), via un fichier
+    temporaire : un plantage en cours d'écriture ne peut pas corrompre le fichier."""
+    tmp = chemin.with_name(chemin.name + '.tmp')
+    with open(tmp, 'w', encoding='utf-8-sig', newline='') as f:
+        w = csv.writer(f, delimiter=';', lineterminator='\r\n')
+        w.writerow(entete)
+        w.writerows(lignes)
+    for essai in range(10):   # le fichier peut être ouvert un instant par un autre processus
+        try:
+            os.replace(tmp, chemin)
+            return
+        except PermissionError:
+            if essai == 9:
+                raise
+            import time as horloge
+            horloge.sleep(0.1)
+
+
+def _nettoyer(v) -> str:
+    return '' if v is None else str(v).replace('\r', ' ').replace('\n', ' ')
 
 
 def _lire_json(chemin: Path) -> dict | None:
@@ -237,49 +279,120 @@ def effacer_en_cours() -> None:
 def ajouter_saisie(debut: datetime, fin: datetime, tache: str, nature: str, note: str = '') -> None:
     if fin <= debut:
         return
-    ajouter_ligne_csv(FICHIER_MANUEL, ['Debut', 'Fin', 'Tache', 'Nature', 'Note'],
-                      [ecrire_date(debut), ecrire_date(fin), tache, nature, note])
+    ajouter_ligne_csv(FICHIER_MANUEL, ENTETE_MANUEL, [ecrire_date(debut), ecrire_date(fin), tache, nature, note])
+
+
+def lire_saisies_fichier() -> list[tuple[int, Saisie]]:
+    """Saisies terminées de manuel.csv avec leur position (pour les modifier), valeurs telles qu'enregistrées."""
+    entete, lignes = _lire_lignes(FICHIER_MANUEL)
+    liste = []
+    for i, l in enumerate(lignes):
+        m = dict(zip(entete, l))
+        try:
+            liste.append((i, Saisie(lire_date(m['Debut']), lire_date(m['Fin']), m.get('Tache') or '',
+                                    m.get('Nature') or '', m.get('Note') or '')))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue   # ligne illisible : gardée telle quelle dans le fichier
+    return liste
+
+
+def modifier_saisie(index: int, debut: datetime, fin: datetime, tache: str, nature: str, note: str = '') -> bool:
+    """Remplace la saisie n° index (position donnée par lire_saisies_fichier)."""
+    entete, lignes = _lire_lignes(FICHIER_MANUEL)
+    if fin <= debut or not 0 <= index < len(lignes):
+        return False
+    lignes[index] = [_nettoyer(v) for v in (ecrire_date(debut), ecrire_date(fin), tache, nature, note)]
+    _reecrire_csv(FICHIER_MANUEL, entete or ENTETE_MANUEL, lignes)
+    return True
+
+
+def supprimer_saisie(index: int) -> bool:
+    entete, lignes = _lire_lignes(FICHIER_MANUEL)
+    if not 0 <= index < len(lignes):
+        return False
+    del lignes[index]
+    _reecrire_csv(FICHIER_MANUEL, entete, lignes)
+    return True
 
 
 def derniere_saisie() -> Saisie | None:
     """Dernière saisie enregistrée (la plus récemment ajoutée à manuel.csv)."""
-    for m in reversed(lire_csv(FICHIER_MANUEL)):
-        try:
-            return Saisie(lire_date(m['Debut']), lire_date(m['Fin']), m.get('Tache') or '', m.get('Nature') or '', m.get('Note') or '')
-        except (KeyError, ValueError, TypeError, AttributeError):
-            continue
-    return None
+    liste = lire_saisies_fichier()
+    return liste[-1][1] if liste else None
 
 
 def retirer_derniere_saisie() -> Saisie | None:
     """Annule la dernière saisie (mauvais clic) : retire la dernière ligne de manuel.csv."""
-    s = derniere_saisie()
-    if not s:
+    liste = lire_saisies_fichier()
+    if not liste:
         return None
-    lignes = FICHIER_MANUEL.read_text(encoding='utf-8-sig').splitlines(keepends=True)
-    debut = ecrire_date(s.debut)
-    for i in range(len(lignes) - 1, 0, -1):
-        if lignes[i].lstrip('"').startswith(debut):
-            del lignes[i]
-            break
-    FICHIER_MANUEL.write_text(''.join(lignes), encoding='utf-8-sig', newline='')
+    i, s = liste[-1]
+    supprimer_saisie(i)
     return s
 
 
 def lire_saisies() -> list[Saisie]:
-    """Saisies terminées + celle en cours (arrêtée à maintenant). Pause et toilettes → « Pauses »."""
+    """Saisies terminées + discussion et pause du suivi en cours (arrêtées à maintenant).
+    Pause et toilettes → « Pauses »."""
     liste = []
-    for m in lire_csv(FICHIER_MANUEL):
-        try:
-            nature = m.get('Nature') or ''
-            tache = CATEGORIE_PAUSE if nature in NATURES_PAUSE else (m.get('Tache') or '')
-            liste.append(Saisie(lire_date(m['Debut']), lire_date(m['Fin']), tache, nature, m.get('Note') or ''))
-        except (KeyError, ValueError, TypeError, AttributeError):
-            continue
+    for _, s in lire_saisies_fichier():
+        if s.nature in NATURES_PAUSE:
+            s.tache = CATEGORIE_PAUSE
+        liste.append(s)
     c = lire_en_cours()
     if c:
         liste.append(c)
+    p = lire_pause_en_cours()
+    if p:
+        maintenant = datetime.now().replace(microsecond=0)
+        liste.append(Saisie(p, min(maintenant, fin_du_jour(p)), HORS_SUIVI, HORS_SUIVI, en_cours=True))
     return liste
+
+
+# ---------- Pause du suivi (rien n'est compté) ----------
+def fin_du_jour(d: datetime) -> datetime:
+    return datetime.combine(d.date(), time(23, 59, 59))
+
+
+def lire_pause_en_cours() -> datetime | None:
+    j = _lire_json(FICHIER_PAUSE)
+    try:
+        return lire_date(j['Debut']) if j else None
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+def mettre_en_pause(quand: datetime | None = None) -> Saisie | None:
+    """Met le suivi en pause. Une discussion en cours est terminée à l'heure de la pause : elle est renvoyée."""
+    if lire_pause_en_cours():
+        return None
+    quand = quand or datetime.now().replace(microsecond=0)
+    enc = lire_en_cours()
+    if enc:
+        ajouter_saisie(enc.debut, quand, enc.tache, enc.nature, enc.note)
+        effacer_en_cours()
+    _ecrire_json(FICHIER_PAUSE, {'Debut': ecrire_date(quand)})
+    return enc
+
+
+def reprendre_suivi(quand: datetime | None = None) -> tuple[datetime, datetime] | None:
+    """Reprend le suivi : la pause devient une saisie « Hors suivi » (modifiable après coup)."""
+    debut = lire_pause_en_cours()
+    if not debut:
+        return None
+    fin = quand or datetime.now().replace(microsecond=0)
+    ajouter_saisie(debut, fin, HORS_SUIVI, HORS_SUIVI)
+    FICHIER_PAUSE.unlink(missing_ok=True)
+    return debut, fin
+
+
+def clore_pause_veille(maintenant: datetime | None = None) -> tuple[datetime, datetime] | None:
+    """Une pause ne déborde pas sur le jour suivant : close à 23:59:59 du jour où elle a commencé."""
+    debut = lire_pause_en_cours()
+    maintenant = maintenant or datetime.now()
+    if debut and debut.date() < maintenant.date():
+        return reprendre_suivi(fin_du_jour(debut))
+    return None
 
 
 # ---------- Projet choisi à la main (« je travaille maintenant sur… ») ----------
@@ -335,6 +448,46 @@ def projet_declare(instant: datetime, periodes: list[Periode]) -> str | None:
     return None
 
 
+# ---------- Corrections : plage réattribuée après coup à un autre projet ----------
+def ajouter_correction(debut: datetime, fin: datetime, projet: str) -> bool:
+    projet = (projet or '').strip()
+    if fin <= debut or not projet:
+        return False
+    ajouter_ligne_csv(FICHIER_CORRECTIONS, ENTETE_PERIODES, [ecrire_date(debut), ecrire_date(fin), projet])
+    return True
+
+
+def lire_corrections() -> list[tuple[int, Periode]]:
+    """Corrections avec leur position dans le fichier (dans l'ordre d'ajout)."""
+    entete, lignes = _lire_lignes(FICHIER_CORRECTIONS)
+    liste = []
+    for i, l in enumerate(lignes):
+        p = dict(zip(entete, l))
+        try:
+            if p['Projet']:
+                liste.append((i, Periode(lire_date(p['Debut']), lire_date(p['Fin']), p['Projet'])))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return liste
+
+
+def supprimer_correction(index: int) -> bool:
+    entete, lignes = _lire_lignes(FICHIER_CORRECTIONS)
+    if not 0 <= index < len(lignes):
+        return False
+    del lignes[index]
+    _reecrire_csv(FICHIER_CORRECTIONS, entete, lignes)
+    return True
+
+
+def projet_corrige(instant: datetime, corrections: list[Periode]) -> str | None:
+    """La correction la plus récente (dernière du fichier) qui couvre l'instant."""
+    for p in reversed(corrections):
+        if p.debut < instant <= p.fin:
+            return p.projet
+    return None
+
+
 # ---------- Lecture des relevés ----------
 @dataclass
 class Echantillon:
@@ -368,11 +521,13 @@ def lire_echantillons(debut: date, fin: date, classement: Classement,
                       seuil_inactif: int = SEUIL_INACTIF) -> list[Echantillon]:
     """Échantillons actifs de la période, du plus ancien au plus récent.
 
-    Priorités : une saisie manuelle remplace le relevé automatique pendant sa durée ;
-    un projet déclaré dans l'icône remplace les règles ; sinon les règles de regles.csv."""
+    Priorités : une saisie manuelle (discussion, pause, personnel, suivi en pause) remplace le relevé
+    automatique pendant sa durée ; puis une correction (corrections.csv, la plus récente gagne) ;
+    puis le projet déclaré dans l'icône ; sinon les règles de regles.csv."""
     classement.actualiser()
     manuels = [m for m in lire_saisies() if m.fin.date() >= debut and m.debut.date() <= fin]
     periodes = [p for p in lire_periodes_projet() if p.fin.date() >= debut and p.debut.date() <= fin]
+    corrections = [p for _, p in lire_corrections() if p.fin.date() >= debut and p.debut.date() <= fin]
 
     resultat: list[Echantillon] = []
     jour = debut
@@ -389,7 +544,9 @@ def lire_echantillons(debut: date, fin: date, classement: Classement,
             if any(m.debut < t <= m.fin for m in du_jour):
                 continue
             processus, titre = e.get('Processus') or '', e.get('Titre') or ''
-            tache = (projet_declare(t, periodes) if periodes else None) or classement.tache(processus, titre, jour)
+            tache = ((projet_corrige(t, corrections) if corrections else None)
+                     or (projet_declare(t, periodes) if periodes else None)
+                     or classement.tache(processus, titre, jour))
             resultat.append(Echantillon(t, duree, processus, titre, tache))
         jour += timedelta(days=1)
 
@@ -409,6 +566,37 @@ def lire_echantillons(debut: date, fin: date, classement: Classement,
             d = minuit
     resultat.sort(key=lambda e: e.instant)
     return resultat
+
+
+@dataclass
+class Plage:
+    debut: datetime
+    fin: datetime
+    projet: str
+    duree: float          # temps actif dans la plage (s)
+    manuel: bool = False
+    nature: str = ''
+
+
+def plages_du_jour(jour: date, classement: Classement, seuil_inactif: int = SEUIL_INACTIF) -> list[Plage]:
+    """Déroulé de la journée : échantillons consécutifs du même projet regroupés en plages
+    (une interruption de plus de seuil_inactif coupe la plage). Une saisie manuelle = une plage."""
+    plages: list[Plage] = []
+    courante: Plage | None = None
+    for e in lire_echantillons(jour, jour, classement, seuil_inactif):
+        debut = e.instant - timedelta(seconds=e.duree)
+        if e.manuel:
+            plages.append(Plage(debut, e.instant, e.projet, e.duree, True, e.nature))
+            courante = None
+            continue
+        if courante and courante.projet == e.projet and (debut - courante.fin).total_seconds() < seuil_inactif:
+            courante.fin = e.instant
+            courante.duree += e.duree
+        else:
+            courante = Plage(debut, e.instant, e.projet, e.duree)
+            plages.append(courante)
+    plages.sort(key=lambda p: p.debut)
+    return plages
 
 
 @dataclass
@@ -445,15 +633,16 @@ def projets_proposes(classement: Classement, jours: int = 14) -> list[str]:
         for (p, t), n in compte.items():
             tache = classement.tache(p, t, jour)
             poids[tache] = poids.get(tache, 0) + n
-    choisis = [(p.debut, p.projet) for p in lire_periodes_projet()] + [(s.debut, s.tache) for s in lire_saisies()]
+    exclus = NATURES_PAUSE | NATURES_HORS_TRAVAIL | {CATEGORIE_PAUSE}
+    choisis = ([(p.debut, p.projet) for p in lire_periodes_projet()] + [(s.debut, s.tache) for s in lire_saisies()]
+               + [(p.debut, p.projet) for _, p in lire_corrections()])
     recents = []
     for _, p in sorted(choisis, key=lambda x: x[0], reverse=True):
-        if p not in recents:
+        if p not in recents and p not in exclus:
             recents.append(p)
         if len(recents) >= 8:
             break
     autres = [t for t, _ in sorted(poids.items(), key=lambda kv: -kv[1])]
-    exclus = NATURES_PAUSE | NATURES_HORS_TRAVAIL | {CATEGORIE_PAUSE}
     liste = []
     for p in recents + autres + ['Admin', 'Interne / divers']:
         if p and get_projet(p) != SANS_PROJET and p not in exclus and p not in liste:

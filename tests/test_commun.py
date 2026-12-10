@@ -131,3 +131,128 @@ def test_projets_proposes(c):
     c.ajouter_saisie(datetime.now() - timedelta(minutes=9), datetime.now() - timedelta(minutes=5), 'x', 'Pause')
     p = c.projets_proposes(c.Classement())
     assert p[0] == 'Mandat 120455' and 'Mails' not in p and 'Pauses' not in p and 'Admin' in p
+
+
+# ---------- Corrections (issue 1, volet 1) ----------
+def _journee_mandat_a(c):
+    """Relevé 13:00-17:00 toutes les 10 min, projet déclaré « Mandat A » toute la journée."""
+    j = date(2026, 12, 9)
+    lignes = [(f'2026-12-09T{h:02d}:{m:02d}:00', 600, 'EXCEL', 'calcul', 0, 0)
+              for h in range(13, 17) for m in range(0, 60, 10)]
+    releve(c, j, lignes)
+    c.ajouter_ligne_csv(c.FICHIER_PROJETS, ['Debut', 'Fin', 'Projet'], ['2026-12-09T08:00:00', '2026-12-09T18:00:00', 'Mandat A'])
+    return j
+
+
+def test_correction_appliquee_et_supprimee(c):
+    j = _journee_mandat_a(c)
+    avant_releve = c.fichier_jour(j).read_bytes()
+    avant_projets = c.FICHIER_PROJETS.read_bytes()
+    assert c.totaux(c.lire_echantillons(j, j, c.Classement())).par_projet == {'Mandat A': 24 * 600}
+    assert c.ajouter_correction(datetime(2026, 12, 9, 13, 30), datetime(2026, 12, 9, 17), 'Mandat B')
+    assert not c.ajouter_correction(datetime(2026, 12, 9, 15), datetime(2026, 12, 9, 14), 'X')   # fin avant début
+    assert not c.ajouter_correction(datetime(2026, 12, 9, 13), datetime(2026, 12, 9, 14), ' ')
+    t = c.totaux(c.lire_echantillons(j, j, c.Classement()))
+    # 13:00 à 13:30 inclus (4 échantillons) restent sur A, 13:40 à 16:50 vont à B
+    assert t.par_projet == {'Mandat A': 4 * 600, 'Mandat B': 20 * 600}
+    assert c.fichier_jour(j).read_bytes() == avant_releve and c.FICHIER_PROJETS.read_bytes() == avant_projets
+    assert not c.FICHIER_PROJET_EN_COURS.exists()
+    (i, p), = c.lire_corrections()
+    assert p.projet == 'Mandat B'
+    assert c.supprimer_correction(i)
+    assert c.totaux(c.lire_echantillons(j, j, c.Classement())).par_projet == {'Mandat A': 24 * 600}
+    assert c.FICHIER_CORRECTIONS.read_bytes().startswith(b'\xef\xbb\xbfDebut;Fin;Projet\r\n')
+
+
+def test_correction_priorites_et_chevauchement(c):
+    j = _journee_mandat_a(c)
+    c.ajouter_correction(datetime(2026, 12, 9, 13), datetime(2026, 12, 9, 17), 'Mandat B')
+    c.ajouter_correction(datetime(2026, 12, 9, 14), datetime(2026, 12, 9, 15), 'Mandat C')   # plus récente : gagne
+    c.ajouter_saisie(datetime(2026, 12, 9, 16), datetime(2026, 12, 9, 16, 30), 'Mandat D', 'Discussion')
+    t = c.totaux(c.lire_echantillons(j, j, c.Classement()))
+    # A : l'échantillon de 13:00 (fin de 12:50-13:00, avant la correction) ;
+    # B : 13:10-14:00 (6) + 15:10-16:00 (6) + 16:40-16:50 (2) ; C : 14:10-15:00 (6) ; D : la discussion
+    assert t.par_projet == {'Mandat A': 600, 'Mandat B': 14 * 600, 'Mandat C': 6 * 600, 'Mandat D': 1800}
+    assert 'Mandat C' in c.projets_proposes(c.Classement())[:3]
+
+
+def test_plages_du_jour(c):
+    j = _journee_mandat_a(c)
+    c.ajouter_correction(datetime(2026, 12, 9, 14), datetime(2026, 12, 9, 15), 'Mandat C')
+    c.ajouter_saisie(datetime(2026, 12, 9, 16), datetime(2026, 12, 9, 16, 30), 'Mandat D', 'Discussion')
+    p = [(x.debut.strftime('%H:%M'), x.fin.strftime('%H:%M'), x.projet, x.duree, x.manuel)
+         for x in c.plages_du_jour(j, c.Classement())]
+    assert p == [('12:50', '14:00', 'Mandat A', 4200, False),
+                 ('14:00', '15:00', 'Mandat C', 3600, False),
+                 ('15:00', '16:00', 'Mandat A', 3600, False),
+                 ('16:00', '16:30', 'Mandat D', 1800, True),
+                 ('16:30', '16:50', 'Mandat A', 1200, False)]
+
+
+# ---------- Saisies modifiables (volet 2) ----------
+def test_modifier_supprimer_saisie(c):
+    c.ajouter_saisie(datetime(2026, 12, 9, 9), datetime(2026, 12, 9, 9, 10), '112110', 'Discussion', 'a')
+    c.ajouter_saisie(datetime(2026, 12, 9, 10), datetime(2026, 12, 9, 10, 15), 'X', 'Réunion', 'note; avec "guillemets"')
+    c.ajouter_saisie(datetime(2026, 12, 9, 11), datetime(2026, 12, 9, 11, 5), 'Mandat 112110', 'Discussion')
+    reference = c.FICHIER_MANUEL.read_bytes()
+    assert reference.startswith(b'\xef\xbb\xbfDebut;Fin;Tache;Nature;Note\r\n')
+    # Réécrire sans rien changer donne exactement le même fichier (guillemets, BOM, CRLF)
+    (i, s) = c.lire_saisies_fichier()[1]
+    assert c.modifier_saisie(i, s.debut, s.fin, s.tache, s.nature, s.note)
+    assert c.FICHIER_MANUEL.read_bytes() == reference
+    # Renommer « 112110 » en « Mandat 112110 » fusionne les deux dans les totaux
+    i0, s0 = c.lire_saisies_fichier()[0]
+    assert c.modifier_saisie(i0, s0.debut, s0.fin + timedelta(minutes=5), 'Mandat 112110', s0.nature, s0.note)
+    j = date(2026, 12, 9)
+    assert c.totaux(c.lire_echantillons(j, j, c.Classement())).par_projet == {'Mandat 112110': 900 + 300, 'X': 900}
+    assert not c.modifier_saisie(i0, s0.fin, s0.debut, 'Y', 'Discussion')   # fin avant début : refusé
+    # Supprimer celle du milieu
+    assert c.supprimer_saisie(1)
+    assert [(s.tache, s.note) for _, s in c.lire_saisies_fichier()] == [('Mandat 112110', 'a'), ('Mandat 112110', '')]
+    assert not c.supprimer_saisie(5)
+    assert c.FICHIER_MANUEL.read_bytes().endswith(b'\r\n')
+
+
+def test_ligne_illisible_conservee(c):
+    c.ajouter_saisie(datetime(2026, 12, 9, 9), datetime(2026, 12, 9, 9, 10), 'A', 'Discussion')
+    with open(c.FICHIER_MANUEL, 'a', encoding='utf-8', newline='') as f:
+        f.write('pas une date;x;B;Discussion;\r\n')
+    c.ajouter_saisie(datetime(2026, 12, 9, 10), datetime(2026, 12, 9, 10, 10), 'C', 'Discussion')
+    assert [i for i, _ in c.lire_saisies_fichier()] == [0, 2]
+    c.retirer_derniere_saisie()
+    assert 'pas une date' in c.FICHIER_MANUEL.read_text(encoding='utf-8-sig')
+    assert [s.tache for s in c.lire_saisies()] == ['A']
+
+
+# ---------- Pause du suivi (volet 3) ----------
+def test_pause_masque_releve(c):
+    j = date.today()
+    maintenant = datetime.now().replace(microsecond=0)
+    debut = maintenant - timedelta(minutes=30)
+    if debut.date() != j:
+        pytest.skip('juste après minuit')
+    lignes = [(c.ecrire_date(debut + timedelta(minutes=m)), 60, 'EXCEL', 'Calcul_120455.xlsx', 0, 0) for m in range(1, 30)]
+    releve(c, j, lignes)
+    c.enregistrer_en_cours(debut, 'Mandat D', 'Discussion')
+    assert c.mettre_en_pause(debut + timedelta(minutes=10)).tache == 'Mandat D'   # discussion terminée à la pause
+    assert c.lire_en_cours() is None and c.lire_pause_en_cours() == debut + timedelta(minutes=10)
+    assert c.mettre_en_pause() is None   # déjà en pause
+    t = c.totaux(c.lire_echantillons(j, j, c.Classement()))
+    assert t.par_projet == {'Mandat D': 600}                  # pause en cours : le relevé est masqué
+    assert c.reprendre_suivi(debut + timedelta(minutes=20)) == (debut + timedelta(minutes=10), debut + timedelta(minutes=20))
+    assert c.lire_pause_en_cours() is None and c.reprendre_suivi() is None
+    t = c.totaux(c.lire_echantillons(j, j, c.Classement()))
+    assert t.par_projet == {'Mandat D': 600, 'Mandat 120455': 9 * 60}   # 20 à 29 min après le début
+    assert t.pauses == 0 and c.HORS_SUIVI not in t.par_projet and c.SANS_PROJET not in t.par_projet
+    (_, s), = [x for x in c.lire_saisies_fichier() if x[1].nature == c.HORS_SUIVI]
+    assert s.tache == c.HORS_SUIVI
+    assert c.HORS_SUIVI not in c.projets_proposes(c.Classement())
+
+
+def test_pause_close_a_minuit(c):
+    c._ecrire_json(c.FICHIER_PAUSE, {'Debut': '2026-12-09T17:00:00'})
+    assert c.clore_pause_veille(datetime(2026, 12, 9, 23)) is None   # même jour : rien
+    assert c.clore_pause_veille(datetime(2026, 12, 10, 8)) == (datetime(2026, 12, 9, 17), datetime(2026, 12, 9, 23, 59, 59))
+    assert c.lire_pause_en_cours() is None
+    (_, s), = c.lire_saisies_fichier()
+    assert (s.nature, s.fin) == (c.HORS_SUIVI, datetime(2026, 12, 9, 23, 59, 59))

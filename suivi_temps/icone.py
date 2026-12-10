@@ -5,6 +5,8 @@
   - Clic droit : je travaille sur ▸, discussions, rapports, règles.
   - Retour après 5 min sans clavier ni souris : « De retour ? » (discussion, réunion, téléphone,
     pause, toilettes, personnel).
+  - Corriger la journée : réattribuer une plage à un autre projet, modifier ou supprimer une saisie.
+  - Mettre le suivi en pause : rien n'est compté jusqu'à la reprise (icône grise).
 Lancement : pythonw -m suivi_temps.icone [--afficher]
 """
 from __future__ import annotations
@@ -81,6 +83,22 @@ def nouvelle_icone(couleur: str) -> QtGui.QIcon:
     return QtGui.QIcon(pm)
 
 
+def icone_pause() -> QtGui.QIcon:
+    """Icône grise avec le symbole pause : le suivi ne compte rien."""
+    pm = QtGui.QPixmap(64, 64)
+    pm.fill(Qt.transparent)
+    p = QtGui.QPainter(pm)
+    p.setRenderHint(QtGui.QPainter.Antialiasing)
+    p.setBrush(QtGui.QColor(GRIS))
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(2, 2, 60, 60)
+    p.setBrush(Qt.white)
+    p.drawRoundedRect(20, 17, 9, 30, 2, 2)
+    p.drawRoundedRect(35, 17, 9, 30, 2, 2)
+    p.end()
+    return QtGui.QIcon(pm)
+
+
 def bouton(texte: str, principal: bool = True, infobulle: str = '') -> QtWidgets.QPushButton:
     b = QtWidgets.QPushButton(texte)
     b.setProperty('role', 'principal' if principal else 'secondaire')
@@ -128,9 +146,46 @@ def champ_heure(valeur: datetime) -> QtWidgets.QTimeEdit:
     return t
 
 
-def avec_heure(jour: datetime, t: QtWidgets.QTimeEdit) -> datetime:
+def avec_heure(jour: datetime | date, t: QtWidgets.QTimeEdit) -> datetime:
     q = t.time()
-    return datetime.combine(jour.date(), datetime.min.time()).replace(hour=q.hour(), minute=q.minute())
+    j = jour.date() if isinstance(jour, datetime) else jour
+    return datetime.combine(j, datetime.min.time()).replace(hour=q.hour(), minute=q.minute())
+
+
+def champ_date(valeur: date) -> QtWidgets.QDateEdit:
+    """Choix d'un jour (calendrier), pas dans le futur."""
+    d = QtWidgets.QDateEdit(QtCore.QDate(valeur.year, valeur.month, valeur.day))
+    d.setCalendarPopup(True)
+    d.setDisplayFormat('ddd dd.MM.yyyy')
+    d.setMaximumDate(QtCore.QDate.currentDate())
+    return d
+
+
+def date_de(champ: QtWidgets.QDateEdit) -> date:
+    q = champ.date()
+    return date(q.year(), q.month(), q.day())
+
+
+def arbre(colonnes: list[str], etirer: int = 0) -> QtWidgets.QTreeWidget:
+    a = QtWidgets.QTreeWidget()
+    a.setHeaderLabels(colonnes)
+    a.setRootIsDecorated(False)
+    a.setUniformRowHeights(True)
+    en_tete = a.header()
+    en_tete.setStretchLastSection(False)
+    for i in range(len(colonnes)):
+        en_tete.setSectionResizeMode(i, QtWidgets.QHeaderView.Stretch if i == etirer
+                                     else QtWidgets.QHeaderView.ResizeToContents)
+    return a
+
+
+def tache_pour(nature: str, projet: str) -> str:
+    """La tâche enregistrée selon la nature : pauses → « Pauses », personnel / hors suivi → la nature."""
+    if nature in c.NATURES_PAUSE:
+        return c.CATEGORIE_PAUSE
+    if nature in c.NATURES_HORS_TRAVAIL:
+        return nature
+    return projet.strip()
 
 
 # ---------- Dialogues ----------
@@ -147,16 +202,20 @@ class DialogueBase(QtWidgets.QDialog):
 
 
 class DialogueSaisie(DialogueBase):
-    """Démarrer, terminer ou saisir après coup une discussion / réunion / téléphone."""
+    """Démarrer, terminer, saisir après coup ou modifier une discussion / réunion / téléphone
+    (en mode « modifier », aussi les pauses, le personnel et le suivi en pause)."""
     NATURES = ['Discussion', 'Réunion', 'Téléphone', 'Autre hors ordinateur']
+    NATURES_TOUTES = NATURES + ['Pause', 'Toilettes', 'Personnel', c.HORS_SUIVI]
 
     def __init__(self, mode: str, debut: datetime, fin: datetime, projets: list[str], icone: QtGui.QIcon,
                  tache: str = '', nature: str = 'Discussion', note: str = '', message: str = ''):
         titres = {'demarrer': 'Démarrer une discussion / réunion', 'apres': 'Saisir une discussion passée',
-                  'terminer': 'Terminer la discussion'}
+                  'terminer': 'Terminer la discussion', 'modifier': 'Modifier la saisie'}
         super().__init__(titres[mode], icone)
         self.mode, self.debut, self.fin = mode, debut, fin
-        self.setMinimumWidth(440)
+        # Jours entre début et fin (discussion qui passe minuit) : la fin suit la date choisie
+        self.decalage = max(0, (fin.date() - debut.date()).days)
+        self.setMinimumWidth(460)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
         if message:
@@ -165,12 +224,19 @@ class DialogueSaisie(DialogueBase):
             lay.addWidget(m)
         g = QtWidgets.QFormLayout()
         g.setHorizontalSpacing(12)
+        natures = self.NATURES_TOUTES if mode == 'modifier' else self.NATURES
+        if mode == 'modifier' and tache in (c.CATEGORIE_PAUSE, c.HORS_SUIVI, 'Personnel'):
+            tache = ''
         self.cb = liste_projets(projets, tache)
         self.nature = QtWidgets.QComboBox()
-        self.nature.addItems(self.NATURES)
-        self.nature.setCurrentText(nature if nature in self.NATURES else 'Discussion')
+        self.nature.addItems(natures)
+        self.nature.setCurrentText(nature if nature in natures else 'Discussion')
         self.note = QtWidgets.QLineEdit(note)
+        self.jour = champ_date(debut.date())
         self.t_debut, self.t_fin = champ_heure(debut), champ_heure(fin)
+        self.duree = QtWidgets.QTimeEdit(QtCore.QTime(0, 0))
+        self.duree.setDisplayFormat('H:mm')
+        self.duree.setToolTip('Durée : la modifier déplace l’heure de fin')
         heures = QtWidgets.QHBoxLayout()
         heures.addWidget(self.t_debut)
         if mode == 'demarrer':
@@ -178,11 +244,27 @@ class DialogueSaisie(DialogueBase):
         else:
             heures.addWidget(label('à', 'libelle'))
             heures.addWidget(self.t_fin)
+            self.lib_lendemain = label('(lendemain)', 'discret')
+            heures.addWidget(self.lib_lendemain)
+            heures.addSpacing(10)
+            heures.addWidget(label('Durée', 'libelle'))
+            heures.addWidget(self.duree)
         heures.addStretch()
         for texte, w in (('Projet', self.cb), ('Nature', self.nature), ('Note (facultatif)', self.note)):
             g.addRow(label(texte, 'libelle'), w)
+        if mode in ('apres', 'modifier'):
+            g.addRow(label('Le', 'libelle'), self.jour)
+        elif mode == 'terminer' and self.decalage:
+            g.addRow(label('Commencée le', 'libelle'), label(f'{debut:%d.%m à %H:%M}'))
         g.addRow(label('De', 'libelle'), heures)
         lay.addLayout(g)
+        if mode != 'demarrer':
+            self.t_debut.timeChanged.connect(self._heures_changees)
+            self.t_fin.timeChanged.connect(self._heures_changees)
+            self.duree.timeChanged.connect(self._duree_changee)
+            self._heures_changees()
+        self.nature.currentTextChanged.connect(self._nature_changee)
+        self._nature_changee(self.nature.currentText())
         lay.addSpacing(6)
         boutons = QtWidgets.QHBoxLayout()
         self.annulee = False
@@ -206,19 +288,55 @@ class DialogueSaisie(DialogueBase):
             self.annulee = True
             self.reject()
 
+    # --- heures ---
+    def _jour_debut(self) -> date:
+        return date_de(self.jour) if self.mode in ('apres', 'modifier') else self.debut.date()
+
+    def bornes(self) -> tuple[datetime, datetime]:
+        d = avec_heure(self._jour_debut(), self.t_debut)
+        return d, avec_heure(self._jour_debut() + timedelta(days=self.decalage), self.t_fin)
+
+    def _heures_changees(self, *_):
+        d, f = self.bornes()
+        self.lib_lendemain.setVisible(self.decalage > 0)
+        secondes = max(0, int((f - d).total_seconds()))
+        self.duree.blockSignals(True)
+        self.duree.setTime(QtCore.QTime(min(secondes // 3600, 23), (secondes // 60) % 60))
+        self.duree.blockSignals(False)
+
+    def _duree_changee(self, q: QtCore.QTime):
+        d, _ = self.bornes()
+        f = d + timedelta(hours=q.hour(), minutes=q.minute())
+        self.decalage = (f.date() - d.date()).days
+        self.t_fin.blockSignals(True)
+        self.t_fin.setTime(QtCore.QTime(f.hour, f.minute))
+        self.t_fin.blockSignals(False)
+        self.lib_lendemain.setVisible(self.decalage > 0)
+
+    def _nature_changee(self, nature: str):
+        sans_projet = nature in c.NATURES_PAUSE | c.NATURES_HORS_TRAVAIL
+        self.cb.setEnabled(not sans_projet)
+
     def valider(self):
-        if not self.cb.currentText().strip():
+        nature = self.nature.currentText()
+        if nature not in c.NATURES_PAUSE | c.NATURES_HORS_TRAVAIL and not self.cb.currentText().strip():
             QtWidgets.QMessageBox.information(self, 'Suivi du temps', 'Indique le projet.')
             return
-        if self.mode != 'demarrer' and self.t_fin.time() <= self.t_debut.time():
-            QtWidgets.QMessageBox.information(self, 'Suivi du temps', "L'heure de fin doit être après l'heure de début.")
-            return
+        if self.mode != 'demarrer':
+            d, f = self.bornes()
+            if f <= d:
+                QtWidgets.QMessageBox.information(self, 'Suivi du temps', "L'heure de fin doit être après l'heure de début.")
+                return
+            if f > datetime.now() + timedelta(minutes=1):
+                QtWidgets.QMessageBox.information(self, 'Suivi du temps', "L'heure de fin est dans le futur.")
+                return
         self.accept()
 
     def resultat(self) -> dict:
-        return {'tache': self.cb.currentText().strip(), 'nature': self.nature.currentText(),
-                'note': self.note.text().strip(), 'debut': avec_heure(self.debut, self.t_debut),
-                'fin': avec_heure(self.fin, self.t_fin)}
+        d, f = self.bornes()
+        nature = self.nature.currentText()
+        return {'tache': tache_pour(nature, self.cb.currentText()), 'nature': nature,
+                'note': self.note.text().strip(), 'debut': d, 'fin': f}
 
 
 class DialogueAbsence(DialogueBase):
@@ -320,6 +438,311 @@ class DialogueChoixProjet(DialogueBase):
         lay.addLayout(h)
 
 
+class DialogueReattribuer(DialogueBase):
+    """Réattribuer une plage horaire à un projet (mode « plage ») ou changer de projet
+    à partir d'une heure passée (mode « depuis », aujourd'hui)."""
+
+    def __init__(self, mode: str, jour: date, debut: datetime, fin: datetime, projets: list[str],
+                 projet: str, icone: QtGui.QIcon):
+        super().__init__('Réattribuer une plage' if mode == 'plage' else 'Changer de projet depuis…', icone)
+        self.mode, self.jour_choisi = mode, jour
+        self.setMinimumWidth(440)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        texte = ("Le temps sur l'ordinateur entre ces heures ira à ce projet. Les discussions et pauses "
+                 "saisies ne changent pas." if mode == 'plage' else
+                 "Tout le temps sur l'ordinateur depuis cette heure ira à ce projet, qui devient le projet en cours "
+                 "(pour un changement de projet oublié).")
+        m = label(texte, 'libelle')
+        m.setWordWrap(True)
+        lay.addWidget(m)
+        g = QtWidgets.QFormLayout()
+        g.setHorizontalSpacing(12)
+        self.cb = liste_projets(projets, projet)
+        self.cb.lineEdit().selectAll()
+        self.t_debut, self.t_fin = champ_heure(debut), champ_heure(fin)
+        heures = QtWidgets.QHBoxLayout()
+        heures.addWidget(self.t_debut)
+        if mode == 'plage':
+            heures.addWidget(label('à', 'libelle'))
+            heures.addWidget(self.t_fin)
+            heures.addWidget(label(f'le {jour:%d.%m.%Y}', 'discret'))
+        else:
+            heures.addWidget(label("jusqu'à maintenant", 'discret'))
+        heures.addStretch()
+        g.addRow(label('Projet', 'libelle'), self.cb)
+        g.addRow(label('De' if mode == 'plage' else 'Depuis', 'libelle'), heures)
+        lay.addLayout(g)
+        h = QtWidgets.QHBoxLayout()
+        h.addStretch()
+        ok, an = bouton('Réattribuer' if mode == 'plage' else 'Changer'), bouton('Annuler', False)
+        ok.setDefault(True)
+        ok.clicked.connect(self.valider)
+        an.clicked.connect(self.reject)
+        h.addWidget(ok)
+        h.addWidget(an)
+        lay.addLayout(h)
+        self.cb.setFocus()
+
+    def resultat(self) -> dict:
+        maintenant = datetime.now().replace(microsecond=0)
+        d = avec_heure(self.jour_choisi, self.t_debut)
+        f = avec_heure(self.jour_choisi, self.t_fin) if self.mode == 'plage' else maintenant
+        if self.mode == 'plage' and self.t_fin.time() == QtCore.QTime(23, 59):
+            f = c.fin_du_jour(f)
+        return {'projet': self.cb.currentText().strip(), 'debut': d, 'fin': min(f, maintenant)}
+
+    def valider(self):
+        r = self.resultat()
+        if not r['projet']:
+            QtWidgets.QMessageBox.information(self, 'Suivi du temps', 'Indique le projet.')
+        elif r['fin'] <= r['debut']:
+            QtWidgets.QMessageBox.information(self, 'Suivi du temps', "L'heure de début doit être avant l'heure de fin"
+                                              + (' (et pas dans le futur).' if self.mode == 'depuis' else '.'))
+        else:
+            self.accept()
+
+
+class DialogueCorrections(DialogueBase):
+    """Corriger une journée : réattribuer des plages, modifier les saisies, revoir les corrections."""
+
+    def __init__(self, app: 'Suivi', jour: date | None = None):
+        super().__init__('Corriger la journée', app.icone_auto)
+        self.app = app
+        self.resize(640, 560)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 12)
+        lay.setSpacing(0)
+        b, f = bandeau('Corriger la journée', 44)
+        lay.addWidget(b)
+        lay.addWidget(f)
+
+        barre = QtWidgets.QWidget()
+        barre.setObjectName('barre')
+        hb = QtWidgets.QHBoxLayout(barre)
+        hb.setContentsMargins(12, 8, 12, 8)
+        hb.addWidget(label('Jour', 'titre'))
+        self.jour = champ_date(jour or date.today())
+        hb.addWidget(self.jour)
+        self.total = label('', 'libelle')
+        hb.addSpacing(12)
+        hb.addWidget(self.total, 1)
+        lay.addWidget(barre)
+
+        self.onglets = QtWidgets.QTabWidget()
+        self.onglets.setDocumentMode(True)
+        lay.addWidget(self.onglets, 1)
+
+        # Déroulé
+        self.plages = arbre(['De', 'À', 'Projet', 'Actif'], 2)
+        self.plages.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        reattribuer = bouton('Réattribuer…', True, 'Mettre la plage choisie (ou plusieurs) sur un autre projet')
+        self.onglets.addTab(self._page(self.plages, 'Sélectionne une ou plusieurs plages, puis « Réattribuer… ».',
+                                       [reattribuer]), 'Déroulé')
+        # Saisies
+        self.saisies = arbre(['De', 'À', 'Nature', 'Projet', 'Note'], 3)
+        modifier, supprimer, ajouter = (bouton('Modifier…'), bouton('Supprimer', False),
+                                        bouton('Ajouter…', False, 'Saisir une discussion passée ce jour-là'))
+        self.onglets.addTab(self._page(self.saisies, 'Discussions, réunions, pauses et suivi en pause saisis ce jour-là.',
+                                       [modifier, supprimer, ajouter]), 'Discussions et pauses')
+        # Corrections
+        self.corrections = arbre(['De', 'À', 'Projet'], 2)
+        suppr_corr = bouton('Supprimer la correction', False, 'Rétablit le classement d’origine sur cette plage')
+        self.onglets.addTab(self._page(self.corrections, 'Plages réattribuées (la plus récente l’emporte si elles se recouvrent).',
+                                       [suppr_corr]), 'Corrections')
+        # Totaux
+        self.totaux = arbre(['Projet', 'Durée', 'Part'], 0)
+        self.totaux.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        self.onglets.addTab(self._page(self.totaux, '', []), 'Totaux')
+
+        bas = QtWidgets.QHBoxLayout()
+        bas.setContentsMargins(12, 10, 12, 0)
+        bas.addStretch()
+        fermer = bouton('Fermer', False)
+        fermer.clicked.connect(self.accept)
+        bas.addWidget(fermer)
+        lay.addLayout(bas)
+
+        self.jour.dateChanged.connect(lambda _: self.recharger())
+        reattribuer.clicked.connect(self.reattribuer)
+        self.plages.itemDoubleClicked.connect(lambda *_: self.reattribuer())
+        modifier.clicked.connect(self.modifier_saisie)
+        self.saisies.itemDoubleClicked.connect(lambda *_: self.modifier_saisie())
+        supprimer.clicked.connect(self.supprimer_saisie)
+        ajouter.clicked.connect(self.ajouter_saisie)
+        suppr_corr.clicked.connect(self.supprimer_correction)
+        self.recharger()
+
+    @staticmethod
+    def _page(liste: QtWidgets.QTreeWidget, aide: str, boutons: list) -> QtWidgets.QWidget:
+        w = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(w)
+        v.setContentsMargins(12, 8, 12, 0)
+        if aide:
+            a = label(aide, 'discret')
+            a.setWordWrap(True)
+            v.addWidget(a)
+        v.addWidget(liste, 1)
+        if boutons:
+            h = QtWidgets.QHBoxLayout()
+            for b in boutons:
+                h.addWidget(b)
+            h.addStretch()
+            v.addLayout(h)
+        return w
+
+    # --- données ---
+    def jour_choisi(self) -> date:
+        return date_de(self.jour)
+
+    @staticmethod
+    def _du_jour(debut: datetime, fin: datetime, jour: date) -> bool:
+        return debut.date() <= jour <= fin.date()
+
+    @staticmethod
+    def _heure(d: datetime, jour: date) -> str:
+        return f'{d:%H:%M}' if d.date() == jour else f'{d:%d.%m %H:%M}'
+
+    def recharger(self):
+        jour = self.jour_choisi()
+        cl = self.app.classement
+        t = c.totaux(c.lire_echantillons(jour, jour, cl))
+        txt = f'Total actif : {c.format_duree(t.total)}'
+        if t.hors_pc:
+            txt += f' · dont {c.format_duree(t.hors_pc)} discussions / réunions'
+        self.total.setText(txt)
+
+        discret = QtGui.QBrush(QtGui.QColor(TEXTE_2))
+        self.plages.clear()
+        for p in c.plages_du_jour(jour, cl):
+            nom = f'{p.projet}  ({p.nature.lower()})' if p.manuel else p.projet
+            it = QtWidgets.QTreeWidgetItem([f'{p.debut:%H:%M}', f'{p.fin:%H:%M}', nom, c.format_duree(p.duree)])
+            it.setData(0, Qt.UserRole, p)
+            it.setTextAlignment(3, Qt.AlignRight | Qt.AlignVCenter)
+            if p.manuel:
+                for i in range(4):
+                    it.setForeground(i, discret)
+                it.setToolTip(2, 'Saisie à la main : à modifier dans l’onglet « Discussions et pauses »')
+            self.plages.addTopLevelItem(it)
+
+        self.saisies.clear()
+        for i, s in c.lire_saisies_fichier():
+            if not self._du_jour(s.debut, s.fin, jour):
+                continue
+            projet = '' if s.tache in (s.nature, c.CATEGORIE_PAUSE) else s.tache
+            it = QtWidgets.QTreeWidgetItem([self._heure(s.debut, jour), self._heure(s.fin, jour), s.nature, projet, s.note])
+            it.setData(0, Qt.UserRole, (i, s))
+            self.saisies.addTopLevelItem(it)
+        self.saisies.sortItems(0, Qt.AscendingOrder)
+
+        self.corrections.clear()
+        for i, p in c.lire_corrections():
+            if self._du_jour(p.debut, p.fin, jour):
+                it = QtWidgets.QTreeWidgetItem([self._heure(p.debut, jour), self._heure(p.fin, jour), p.projet])
+                it.setData(0, Qt.UserRole, (i, p))
+                self.corrections.addTopLevelItem(it)
+
+        self.totaux.clear()
+        for p, s in c.trier_projets(t.par_projet):
+            it = QtWidgets.QTreeWidgetItem([p, c.format_duree(s), f'{round(100 * s / t.total)} %' if t.total else ''])
+            for k in (1, 2):
+                it.setTextAlignment(k, Qt.AlignRight | Qt.AlignVCenter)
+            self.totaux.addTopLevelItem(it)
+        self.onglets.setTabText(2, f'Corrections ({self.corrections.topLevelItemCount()})')
+
+    def _modifie(self):
+        self.app.apres_modification()
+        self.recharger()
+
+    def _info(self, texte: str):
+        QtWidgets.QMessageBox.information(self, 'Suivi du temps', texte)
+
+    # --- actions ---
+    def reattribuer(self):
+        jour = self.jour_choisi()
+        choisies = [it.data(0, Qt.UserRole) for it in self.plages.selectedItems()]
+        if any(p.manuel for p in choisies):
+            self._info('Les discussions et pauses saisies à la main se modifient dans l’onglet « Discussions et pauses ».')
+            self.onglets.setCurrentIndex(1)
+            return
+        if choisies:
+            debut, fin = min(p.debut for p in choisies), max(p.fin for p in choisies)
+            projet = choisies[0].projet if len({p.projet for p in choisies}) == 1 else ''
+            if projet == c.SANS_PROJET:
+                projet = ''
+        else:
+            maintenant = datetime.now().replace(second=0, microsecond=0)
+            fin = maintenant if jour == maintenant.date() else datetime.combine(jour, datetime.min.time()).replace(hour=12)
+            debut = fin - timedelta(hours=1)
+        d = DialogueReattribuer('plage', jour, debut, fin, self.app.projets(), projet if choisies else '',
+                                self.app.icone_projet)
+        if d.exec_() == QtWidgets.QDialog.Accepted:
+            r = d.resultat()
+            c.ajouter_correction(r['debut'], r['fin'], r['projet'])
+            self._modifie()
+
+    def _saisie_choisie(self):
+        it = self.saisies.currentItem()
+        if not it or not it.isSelected():
+            self._info('Choisis d’abord une saisie dans la liste.')
+            return None
+        return it.data(0, Qt.UserRole)
+
+    def modifier_saisie(self):
+        choix = self._saisie_choisie()
+        if not choix:
+            return
+        i, s = choix
+        d = DialogueSaisie('modifier', s.debut, s.fin, self.app.projets(), self.app.icone_discussion,
+                           s.tache, s.nature, s.note)
+        if d.exec_() == QtWidgets.QDialog.Accepted:
+            r = d.resultat()
+            # Le fichier a pu changer entre-temps : on vérifie que la ligne est toujours la même
+            if dict(c.lire_saisies_fichier()).get(i) != s:
+                self._info('Les saisies ont changé entre-temps : recommence.')
+            else:
+                c.modifier_saisie(i, r['debut'], r['fin'], r['tache'], r['nature'], r['note'])
+            self._modifie()
+
+    def supprimer_saisie(self):
+        choix = self._saisie_choisie()
+        if not choix:
+            return
+        i, s = choix
+        quoi = s.nature if s.tache in (s.nature, c.CATEGORIE_PAUSE) else f'{s.nature} : {s.tache}'
+        q = (f'Supprimer cette saisie ?\n\n{quoi}\nle {s.debut:%d.%m} de {s.debut:%H:%M} à {s.fin:%H:%M}\n\n'
+             'Le temps reviendra au relevé automatique.')
+        if QtWidgets.QMessageBox.question(self, 'Suivi du temps', q) != QtWidgets.QMessageBox.Yes:
+            return
+        if dict(c.lire_saisies_fichier()).get(i) == s:
+            c.supprimer_saisie(i)
+        self._modifie()
+
+    def ajouter_saisie(self):
+        jour = self.jour_choisi()
+        maintenant = datetime.now().replace(second=0, microsecond=0)
+        fin = maintenant if jour == maintenant.date() else datetime.combine(jour, datetime.min.time()).replace(hour=10, minute=15)
+        d = DialogueSaisie('apres', fin - timedelta(minutes=15), fin, self.app.projets(), self.app.icone_discussion,
+                           tache=self.app.projet_par_defaut())
+        if d.exec_() == QtWidgets.QDialog.Accepted:
+            r = d.resultat()
+            c.ajouter_saisie(r['debut'], r['fin'], r['tache'], r['nature'], r['note'])
+            self._modifie()
+
+    def supprimer_correction(self):
+        it = self.corrections.currentItem()
+        if not it or not it.isSelected():
+            self._info('Choisis d’abord une correction dans la liste.')
+            return
+        i, p = it.data(0, Qt.UserRole)
+        q = f'Supprimer la correction « {p.projet} » de {p.debut:%H:%M} à {p.fin:%H:%M} ?'
+        if QtWidgets.QMessageBox.question(self, 'Suivi du temps', q) != QtWidgets.QMessageBox.Yes:
+            return
+        if dict(c.lire_corrections()).get(i) == p:
+            c.supprimer_correction(i)
+        self._modifie()
+
+
 # ---------- Fenêtre « Aujourd'hui » ----------
 class FenetreJour(QtWidgets.QWidget):
     def __init__(self, app: 'Suivi'):
@@ -328,7 +751,7 @@ class FenetreJour(QtWidgets.QWidget):
         self.setObjectName('fenetre')
         self.setWindowTitle("Suivi du temps – aujourd'hui")
         self.setWindowIcon(app.icone_auto)
-        self.resize(440, 520)
+        self.resize(480, 540)
         self.setMinimumSize(360, 320)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -345,8 +768,10 @@ class FenetreJour(QtWidgets.QWidget):
         self.cb = liste_projets([])
         hb.addWidget(self.cb, 1)
         changer = bouton('Changer', True, "Tout le temps sur l'ordinateur ira à ce projet jusqu'au prochain changement")
+        depuis = bouton('Depuis…', False, 'Changement oublié : passer à ce projet à partir d’une heure passée')
         auto = bouton('Auto', False, 'Aucun projet choisi : classement automatique selon les fenêtres')
         hb.addWidget(changer)
+        hb.addWidget(depuis)
         hb.addWidget(auto)
         lay.addWidget(barre)
 
@@ -367,15 +792,21 @@ class FenetreJour(QtWidgets.QWidget):
 
         pied = QtWidgets.QWidget()
         pied.setObjectName('pied')
-        hp = QtWidgets.QHBoxLayout(pied)
-        hp.setContentsMargins(10, 8, 10, 8)
+        gp = QtWidgets.QGridLayout(pied)
+        gp.setContentsMargins(10, 8, 10, 8)
         self.discussion = bouton('Discussion / réunion…')
         apres, rap = bouton('Saisie après coup…', False), bouton('Rapport', False)
-        for b in (self.discussion, apres, rap):
-            hp.addWidget(b)
-        hp.addStretch()
+        corriger = bouton('Corriger…', False, 'Réattribuer des plages, modifier les discussions, jours passés compris')
+        self.pause = bouton('Mettre en pause', False, 'Ne plus compter le temps jusqu’à la reprise')
+        for i, b in enumerate((self.discussion, apres, corriger)):
+            gp.addWidget(b, 0, i)
+        gp.addWidget(self.pause, 1, 0)
+        gp.addWidget(rap, 1, 2)
         lay.addWidget(pied)
 
+        depuis.clicked.connect(lambda: app.changer_depuis(self.cb.currentText()))
+        corriger.clicked.connect(app.corriger_journee)
+        self.pause.clicked.connect(app.basculer_pause)
         changer.clicked.connect(lambda: self.cb.currentText().strip() and app.changer_projet(self.cb.currentText()))
         auto.clicked.connect(lambda: app.changer_projet(''))
         self.cb.activated[str].connect(app.changer_projet)   # choix dans la liste
@@ -401,9 +832,13 @@ class FenetreJour(QtWidgets.QWidget):
         self.activateWindow()
         self.app.actualiser(totaux=True)
 
-    def mettre_a_jour(self, en_cours: str, t: c.Totaux, courant: set[str], discussion: bool):
+    def mettre_a_jour(self, en_cours: str, t: c.Totaux, courant: set[str], discussion: bool, pause: bool = False):
         self.en_cours.setText(en_cours)
         self.discussion.setText('Terminer la discussion' if discussion else 'Discussion / réunion…')
+        self.pause.setText('Reprendre le suivi' if pause else 'Mettre en pause')
+        self.pause.setProperty('role', 'principal' if pause else 'secondaire')
+        self.pause.style().unpolish(self.pause)
+        self.pause.style().polish(self.pause)
         txt = f'Total actif : {c.format_duree(t.total)}'
         if t.hors_pc:
             txt += f' · dont {c.format_duree(t.hors_pc)} discussions / réunions'
@@ -442,6 +877,8 @@ class Suivi(QtCore.QObject):
 
         self.icone_auto, self.icone_projet, self.icone_discussion = (nouvelle_icone(BLEU), nouvelle_icone(VERT_FONCE),
                                                                      nouvelle_icone(ORANGE))
+        self.icone_pause = icone_pause()
+        self.rappel_pause: datetime | None = None
         self.fenetre = FenetreJour(self)
         self.tray = QtWidgets.QSystemTrayIcon(self.icone_auto)
         self.menu = QtWidgets.QMenu()
@@ -451,12 +888,14 @@ class Suivi(QtCore.QObject):
         f.setBold(True)
         a.setFont(f)
         self.sous_menu = m.addMenu('Je travaille sur…')
+        self.action_pause = m.addAction('Mettre le suivi en pause', self.basculer_pause)
         m.addSeparator()
         m.addAction('Démarrer une discussion / réunion…', self.demarrer_discussion)
         self.action_terminer = m.addAction('Terminer la discussion…', self.terminer_discussion)
         self.action_annuler = m.addAction('Annuler la discussion en cours…', self.annuler_discussion)
         m.addAction('Saisir une discussion passée…', self.discussion_passee)
         m.addAction('Annuler la dernière saisie…', self.annuler_derniere_saisie)
+        m.addAction('Corriger la journée…', self.corriger_journee)
         m.addSeparator()
         m.addAction('Rapport du jour', lambda: self.ouvrir_rapport('Aujourdhui'))
         m.addAction('Rapport de la semaine', lambda: self.ouvrir_rapport('Semaine'))
@@ -504,7 +943,16 @@ class Suivi(QtCore.QObject):
     def afficher_etat(self):
         maintenant = datetime.now()
         d = c.lire_en_cours()
-        if d:
+        pause = c.lire_pause_en_cours()
+        if pause:
+            self.tray.setIcon(self.icone_pause)
+            en_cours = f'Suivi en pause depuis {pause:%H:%M}'
+            if maintenant - pause >= timedelta(hours=2) and (
+                    self.rappel_pause is None or maintenant - self.rappel_pause >= timedelta(hours=1)):
+                self.tray.showMessage('Suivi toujours en pause ?', f"{en_cours}.\nClic droit > Reprendre le suivi.",
+                                      QtWidgets.QSystemTrayIcon.Information, 15000)
+                self.rappel_pause = maintenant
+        elif d:
             self.tray.setIcon(self.icone_discussion)
             en_cours = f'{d.nature} : {d.tache} depuis {d.debut:%H:%M} ({c.format_duree((maintenant - d.debut).total_seconds())})'
             if maintenant - d.debut >= timedelta(hours=1) and maintenant - self.dernier_rappel >= timedelta(hours=1):
@@ -526,16 +974,29 @@ class Suivi(QtCore.QObject):
             else:
                 self.tray.setIcon(self.icone_auto)
                 en_cours = f'Auto : {self.tache_courante}'
-        self.tray.setToolTip(f"Aujourd'hui {c.format_duree(self.totaux.total)} · {en_cours}"[:127])
+        infobulle = (f"{en_cours} · aujourd'hui {c.format_duree(self.totaux.total)}" if pause
+                     else f"Aujourd'hui {c.format_duree(self.totaux.total)} · {en_cours}")
+        self.tray.setToolTip(infobulle[:127])
         if self.fenetre.isVisible():
-            courant = {self.tache_courante} | ({d.tache} if d else set())
-            self.fenetre.mettre_a_jour(en_cours, self.totaux, courant, bool(d))
+            courant = set() if pause else {self.tache_courante} | ({d.tache} if d else set())
+            self.fenetre.mettre_a_jour(en_cours, self.totaux, courant, bool(d), bool(pause))
+
+    def verifier_pause_veille(self):
+        """Une pause oubliée la veille est close à minuit et le suivi reprend."""
+        r = c.clore_pause_veille()
+        if r:
+            self.absent_depuis = None
+            self.rappel_pause = None
+            self.tray.showMessage('Suivi du temps', f'Le suivi a repris : la pause du {r[0]:%d.%m} a été close à minuit.',
+                                  QtWidgets.QSystemTrayIcon.Information, 10000)
+            self.actualiser()
 
     def battement(self):
         if self.dialogue:
             return
         try:
             self.tick += 1
+            self.verifier_pause_veille()
             self.tester_absence()
             self.actualiser(totaux=self.tick % 6 == 0)   # totaux toutes les 30 s
         except Exception:
@@ -549,10 +1010,85 @@ class Suivi(QtCore.QObject):
         finally:
             self.dialogue = False
 
+    def apres_modification(self):
+        """Après une correction ou une saisie modifiée : listes et totaux à jour."""
+        self._projets = None
+        self.fenetre.remplir_projets()
+        self.actualiser()
+
+    def proposer_reprise(self) -> None:
+        """Pendant la pause rien n'est compté : on propose de reprendre avant de choisir un projet ou une discussion."""
+        pause = c.lire_pause_en_cours()
+        if not pause:
+            return
+        q = f'Le suivi est en pause depuis {pause:%H:%M} : rien n’est compté.\n\nReprendre le suivi maintenant ?'
+        ancien, self.dialogue = self.dialogue, True
+        try:
+            oui = QtWidgets.QMessageBox.question(None, 'Suivi du temps', q) == QtWidgets.QMessageBox.Yes
+        finally:
+            self.dialogue = ancien
+        if oui:
+            self.reprendre()
+
+    def reprendre(self):
+        c.reprendre_suivi()
+        self.absent_depuis = None
+        self.rappel_pause = None
+        self.actualiser()
+
+    def basculer_pause(self):
+        if self.dialogue:
+            return
+        if c.lire_pause_en_cours():
+            self.reprendre()
+            self.tray.showMessage('Suivi du temps', 'Le suivi a repris.', QtWidgets.QSystemTrayIcon.NoIcon, 3000)
+            return
+        enc = c.lire_en_cours()
+        q = 'Mettre le suivi en pause ?\n\nRien ne sera compté (ni projet, ni pauses) jusqu’à « Reprendre le suivi ».'
+        if enc:
+            q += f'\n\nLa discussion « {enc.tache} » en cours sera terminée maintenant.'
+        self.dialogue = True
+        try:
+            ok = QtWidgets.QMessageBox.question(None, 'Suivi du temps', q) == QtWidgets.QMessageBox.Yes
+        finally:
+            self.dialogue = False
+        if ok:
+            c.mettre_en_pause()
+            self.absent_depuis = None
+            self.rappel_pause = None
+            self.actualiser()
+
+    def corriger_journee(self):
+        if self.dialogue:
+            return
+        self.modal(DialogueCorrections(self))
+        self.apres_modification()
+
+    def changer_depuis(self, projet: str = ''):
+        """Changement de projet oublié : le temps depuis l'heure choisie va au projet, qui devient le projet en cours."""
+        if self.dialogue:
+            return
+        self.proposer_reprise()
+        maintenant = datetime.now().replace(second=0, microsecond=0)
+        debut = max(maintenant - timedelta(hours=1), datetime.combine(maintenant.date(), datetime.min.time()))
+        d = DialogueReattribuer('depuis', maintenant.date(), debut, maintenant, self.projets(),
+                                (projet or '').strip() or self.projet_par_defaut(), self.icone_projet)
+        if not self.modal(d):
+            return
+        r = d.resultat()
+        c.ajouter_correction(r['debut'], r['fin'], r['projet'])
+        c.changer_projet(r['projet'])   # sans effet si c'est déjà le projet en cours
+        self.rappel_projet = date.today()
+        self.apres_modification()
+        self.tray.showMessage('Suivi du temps', f"Depuis {r['debut']:%H:%M}, le temps va à « {r['projet']} ».",
+                              QtWidgets.QSystemTrayIcon.NoIcon, 4000)
+
     def changer_projet(self, projet: str):
         projet = (projet or '').strip()
         if projet == self.projet_par_defaut():
             return
+        if projet:
+            self.proposer_reprise()
         c.changer_projet(projet)
         self._projets = None   # le nouveau projet remonte en tête de liste
         self.rappel_projet = date.today()
@@ -573,6 +1109,7 @@ class Suivi(QtCore.QObject):
     def demarrer_discussion(self):
         if self.dialogue:
             return
+        self.proposer_reprise()
         enc = c.lire_en_cours()
         maintenant = datetime.now().replace(second=0, microsecond=0)
         d = DialogueSaisie('demarrer', maintenant, maintenant, self.projets(), self.icone_discussion,
@@ -651,6 +1188,9 @@ class Suivi(QtCore.QObject):
             self.actualiser()
 
     def tester_absence(self):
+        if c.lire_pause_en_cours():   # suivi en pause : on ne demande rien
+            self.absent_depuis = None
+            return
         inactif = win32.secondes_inactif()
         if inactif >= SEUIL_QUESTION:
             if not self.absent_depuis:
@@ -689,6 +1229,9 @@ class Suivi(QtCore.QObject):
             self.action_annuler.setVisible(bool(enc))
             if enc:
                 self.action_terminer.setText(f'Terminer : {enc.tache}…')
+            pause = c.lire_pause_en_cours()
+            self.action_pause.setText(f'Reprendre le suivi (en pause depuis {pause:%H:%M})' if pause
+                                      else 'Mettre le suivi en pause')
             actuel = self.projet_par_defaut()
             self.sous_menu.setTitle(f'Je travaille sur : {actuel}' if actuel else 'Je travaille sur…')
             sm = self.sous_menu
@@ -699,6 +1242,7 @@ class Suivi(QtCore.QObject):
                 a.setChecked(p == actuel)
             sm.addSeparator()
             sm.addAction('Autre projet…', self.choisir_projet)
+            sm.addAction('Changer depuis… (changement oublié)', self.changer_depuis)
             a = sm.addAction('Aucun : classement automatique', lambda: self.changer_projet(''))
             a.setCheckable(True)
             a.setChecked(not actuel)
@@ -785,6 +1329,7 @@ def main(argv: list[str] | None = None) -> None:
     lancer_enregistreur()
     app = creer_application()
     suivi = Suivi()
+    suivi.verifier_pause_veille()
     suivi.actualiser()
     suivi.minuteur.start()
     QtCore.QTimer.singleShot(8000, rendre_icone_visible)
