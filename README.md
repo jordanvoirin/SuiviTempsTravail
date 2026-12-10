@@ -2,18 +2,21 @@
 
 Savoir combien de temps passe sur quel projet, à partir de l'activité de l'ordinateur,
 avec une icône près de l'horloge pour choisir le projet en cours et noter les discussions
-avec les collègues. PowerShell 5.1 seulement : rien à installer, pas besoin de droits admin.
-Aux couleurs de la charte Triform (vert `#85BD3F`, bleu `#0E4582`).
+avec les collègues. Python 3 + PyQt5, sans droits admin. Aux couleurs de la charte Triform
+(vert `#85BD3F`, bleu `#0E4582`).
 
 ## Installation
 
+Python 3.10+ avec PyQt5, psutil, pywin32 et regex (tous fournis par Anaconda) :
+
 ```powershell
-.\Installer.ps1
+python -m pip install -r requirements.txt   # inutile avec Anaconda
+python -m suivi_temps.installer
 ```
 
 Crée le démarrage automatique à l'ouverture de session et le dossier **Suivi du temps** du
-menu Démarrer (rapports, règles, icône). `.\Installer.ps1 -Desinstaller` arrête tout et retire
-les raccourcis ; les relevés restent.
+menu Démarrer (rapports, règles, icône), puis démarre le suivi.
+`python -m suivi_temps.installer --desinstaller` arrête tout et retire les raccourcis ; les relevés restent.
 
 ## Utilisation
 
@@ -34,28 +37,31 @@ L'icône près de l'horloge change de couleur selon l'état :
 - **Rapports** (menu Démarrer ou clic droit) : page HTML par projet, par jour, déroulé de la
   journée, temps sans projet identifié, et un CSV des heures par projet et par jour.
 
-## Fichiers
+## Modules
 
-| Fichier | Rôle |
+| Module | Rôle |
 |---|---|
-| `Suivi-Activite.ps1` | enregistre toutes les 10 s la fenêtre active et l'inactivité (`donnees\AAAA-MM-JJ.csv`) |
-| `Suivi-Direct.ps1` | icône, fenêtre du jour, choix du projet, discussions, retour d'absence |
-| `Rapport-Activite.ps1` | rapport HTML + CSV (`-Periode Aujourdhui, Hier, Semaine, SemainePrecedente, Mois, MoisPrecedent` ou `-Debut/-Fin`) |
-| `Commun.ps1` | classement partagé : règles, projets choisis, saisies manuelles |
+| `suivi_temps.enregistreur` | enregistre toutes les 10 s la fenêtre active et l'inactivité (`donnees\AAAA-MM-JJ.csv`) |
+| `suivi_temps.icone` | icône, fenêtre du jour, choix du projet, discussions, retour d'absence ; lance l'enregistreur |
+| `suivi_temps.rapport` | rapport HTML + CSV (`--periode Aujourdhui, Hier, Semaine, SemainePrecedente, Mois, MoisPrecedent` ou `--debut/--fin`) |
+| `suivi_temps.commun` | classement partagé : règles, projets choisis, saisies manuelles |
+| `suivi_temps.win32` | fenêtre au premier plan, inactivité, instance unique |
+| `suivi_temps.installer` | démarrage automatique et raccourcis |
 | `regles.csv` | règles fenêtre → projet (expressions régulières, première qui correspond, dates `Du`/`Au` facultatives) |
-| `Installer.ps1` | démarrage automatique et raccourcis |
 
 Les relevés (`donnees\`) et les rapports (`rapports\`) restent sur le poste et ne sont pas versionnés.
+Ils ont le même format que la première version PowerShell (dans l'historique Git) : l'historique est repris tel quel.
 
 ## Règles de classement
 
 Une ligne par règle dans `regles.csv` : `Tache;Motif;Champ;Du;Au`. Le motif est une expression
-régulière insensible à la casse, appliquée au titre de la fenêtre, au processus ou aux deux.
-`Mandat $1` reprend le numéro capturé. Les règles s'appliquent au moment du rapport :
-en modifier une reclasse tout l'historique. Ordre de priorité : saisie manuelle (discussion,
-pause…) > projet choisi dans l'icône > règles.
+régulière insensible à la casse (module `regex`, compatible avec la syntaxe .NET), appliquée au
+titre de la fenêtre, au processus ou aux deux. `Mandat $1` reprend le numéro capturé. Les règles
+s'appliquent au moment du rapport : en modifier une reclasse tout l'historique. Ordre de priorité :
+saisie manuelle (discussion, pause…) > projet choisi dans l'icône > règles.
 
-## Points techniques
+## Tests
 
-- Les `.ps1` doivent rester en **UTF-8 avec BOM** (accents sous PowerShell 5.1).
-- PowerShell ignore la casse des noms de variables : `$fin` écrase un paramètre `$Fin`.
+```powershell
+python -m pytest tests
+```

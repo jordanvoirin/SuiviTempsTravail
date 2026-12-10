@@ -4,3 +4,6 @@ donnees/
 rapports/
 # Lanceurs générés par Installer.ps1 (contiennent le chemin local)
 lancer-*.vbs
+# Python
+__pycache__/
+.pytest_cache/
