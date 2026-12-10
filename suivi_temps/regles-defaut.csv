@@ -1,0 +1,30 @@
+# Règles de classement des fenêtres en projets.
+# Lues de haut en bas : la PREMIÈRE règle qui correspond gagne -> mettre le plus précis en haut.
+# Motif : expression régulière, insensible à la casse.
+# Champ : Titre, Processus, ou Tout (titre + processus).
+# Du / Au : facultatifs (AAAA-MM-JJ, inclus) -> la règle ne vaut que pendant cette période.
+#   Utile quand un logiciel sert un mandat "en ce moment" : le jour où ça change, mettre une date
+#   dans Au et ajouter une nouvelle ligne avec Du, le passé reste correctement classé.
+# La tâche peut reprendre un groupe capturé avec $1 (ex. "Mandat $1").
+# Les règles s'appliquent au moment du rapport : en modifier une reclasse aussi le passé.
+# Les lignes qui commencent par # sont ignorées.
+# Exemples à adapter :
+#   ABR Belfaux;Belfaux;Titre;;
+#   Mandat 124206;^EaseWall$;Processus;2026-12-01;
+Tache;Motif;Champ;Du;Au
+# --- Administratif ---
+Admin;^FileMaker Pro$;Processus;;
+# --- Mandats nommés (à ajouter ici, au-dessus de la règle générique) ---
+# --- Numéro de mandat à 6 chiffres dans le titre (fichier, dossier, mail) ---
+Mandat $1;(?<!\d|\d[.'])(1\d{5})(?!\d|[.']\d);Titre;;
+# --- Outils sans mandat identifié ---
+Mails;^(olk|OUTLOOK)$;Processus;;
+Réunions / Teams;^(ms-teams|Teams|Zoom)$;Processus;;
+CadnaA (non classé);^CadnaA;Processus;;
+QGIS (non classé);^qgis;Processus;;
+EASE (non classé);^Ease;Processus;;
+Excel (non classé);^EXCEL$;Processus;;
+Word (non classé);^WINWORD$;Processus;;
+PDF;^(Acrobat|AcroRd32|SumatraPDF|PDFXEdit|PDFgear)$;Processus;;
+Navigateur web;^(chrome|msedge|firefox|vivaldi)$;Processus;;
+Explorateur de fichiers;^explorer$;Processus;;

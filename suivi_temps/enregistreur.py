@@ -26,12 +26,12 @@ def echantillon(intervalle: int, precedent: float) -> tuple[list, float]:
     return ligne, maintenant
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--intervalle', type=int, default=10, help='secondes entre deux échantillons')
-    args = p.parse_args()
+    args = p.parse_args(argv)
 
-    verrou = win32.InstanceUnique('Local\\SuiviTemps-Activite')
+    verrou = win32.InstanceUnique(commun.VERROU_ENREGISTREUR)
     if verrou.deja_lancee:
         return
     commun.DONNEES.mkdir(parents=True, exist_ok=True)

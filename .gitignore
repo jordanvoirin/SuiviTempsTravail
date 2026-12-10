@@ -7,3 +7,7 @@ lancer-*.vbs
 # Python
 __pycache__/
 .pytest_cache/
+# Construction de l'exe
+.venv-build/
+build/
+dist/

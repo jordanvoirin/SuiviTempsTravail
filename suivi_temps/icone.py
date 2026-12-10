@@ -28,7 +28,8 @@ ABSENCE_MAX = 4 * 3600   # au-delà (nuit, veille), on ne demande rien
 JOURNAL = c.DONNEES / 'erreurs-direct.log'
 
 # ---------- Charte Triform ----------
-VERT, VERT_FONCE, BLEU, BLEU_FONCE = '#85BD3F', '#6F9E35', '#0E4582', '#0A315D'
+# #85BD3F (vert du site) est réservé aux filets : en aplat sur un bouton il paraît fluo
+VERT, VERT_FONCE, VERT_SOMBRE, BLEU, BLEU_FONCE = '#85BD3F', '#6F9E35', '#4F7126', '#0E4582', '#0A315D'
 GRIS, FOND, TEXTE, TEXTE_2, ORANGE = '#95999B', '#F6F6F6', '#121212', '#5F6366', '#F47230'
 
 STYLE = f"""
@@ -42,8 +43,8 @@ QLabel#libelle {{ color: {TEXTE_2}; }}
 QLabel#discret {{ color: {GRIS}; }}
 QLabel#total {{ color: {TEXTE_2}; padding: 4px 12px; }}
 QPushButton {{ padding: 6px 12px; border-radius: 3px; }}
-QPushButton[role="principal"] {{ background: {VERT}; color: white; border: none; font-weight: bold; }}
-QPushButton[role="principal"]:hover {{ background: {VERT_FONCE}; }}
+QPushButton[role="principal"] {{ background: {VERT_FONCE}; color: white; border: none; font-weight: bold; }}
+QPushButton[role="principal"]:hover {{ background: {VERT_SOMBRE}; }}
 QPushButton[role="secondaire"] {{ background: white; color: {BLEU}; border: 1px solid {GRIS}; }}
 QPushButton[role="secondaire"]:hover {{ background: #EEF3E6; }}
 QTreeWidget {{ border: none; background: white; }}
@@ -184,9 +185,14 @@ class DialogueSaisie(DialogueBase):
         lay.addLayout(g)
         lay.addSpacing(6)
         boutons = QtWidgets.QHBoxLayout()
+        self.annulee = False
+        if mode == 'terminer':
+            jeter = bouton('Annuler la discussion', False, 'Ne rien compter : comme si elle n''avait pas été démarrée')
+            jeter.clicked.connect(self.annuler_discussion)
+            boutons.addWidget(jeter)
         boutons.addStretch()
         self.ok = bouton({'demarrer': 'Démarrer', 'terminer': 'Terminer'}.get(mode, 'Enregistrer'))
-        annuler = bouton('Annuler', False)
+        annuler = bouton('Fermer' if mode == 'terminer' else 'Annuler', False)
         self.ok.setDefault(True)
         self.ok.clicked.connect(self.valider)
         annuler.clicked.connect(self.reject)
@@ -194,6 +200,11 @@ class DialogueSaisie(DialogueBase):
         boutons.addWidget(annuler)
         lay.addLayout(boutons)
         self.cb.setFocus()
+
+    def annuler_discussion(self):
+        if QtWidgets.QMessageBox.question(self, 'Suivi du temps', 'Annuler cette discussion ? Elle ne sera pas comptée.') == QtWidgets.QMessageBox.Yes:
+            self.annulee = True
+            self.reject()
 
     def valider(self):
         if not self.cb.currentText().strip():
@@ -443,7 +454,9 @@ class Suivi(QtCore.QObject):
         m.addSeparator()
         m.addAction('Démarrer une discussion / réunion…', self.demarrer_discussion)
         self.action_terminer = m.addAction('Terminer la discussion…', self.terminer_discussion)
+        self.action_annuler = m.addAction('Annuler la discussion en cours…', self.annuler_discussion)
         m.addAction('Saisir une discussion passée…', self.discussion_passee)
+        m.addAction('Annuler la dernière saisie…', self.annuler_derniere_saisie)
         m.addSeparator()
         m.addAction('Rapport du jour', lambda: self.ouvrir_rapport('Aujourdhui'))
         m.addAction('Rapport de la semaine', lambda: self.ouvrir_rapport('Semaine'))
@@ -584,11 +597,47 @@ class Suivi(QtCore.QObject):
         d = DialogueSaisie('terminer', enc.debut, datetime.now(), self.projets(), self.icone_discussion,
                            enc.tache, enc.nature, enc.note)
         if not self.modal(d):
+            if d.annulee:
+                c.effacer_en_cours()
+                self.actualiser()
             return
         r = d.resultat()
         c.ajouter_saisie(r['debut'], r['fin'], r['tache'], r['nature'], r['note'])
         c.effacer_en_cours()
         self.actualiser()
+
+    def annuler_discussion(self):
+        enc = c.lire_en_cours()
+        if not enc or self.dialogue:
+            return
+        q = f'Annuler la discussion « {enc.tache} » démarrée à {enc.debut:%H:%M} ?\nElle ne sera pas comptée.'
+        self.dialogue = True
+        try:
+            ok = QtWidgets.QMessageBox.question(None, 'Suivi du temps', q) == QtWidgets.QMessageBox.Yes
+        finally:
+            self.dialogue = False
+        if ok:
+            c.effacer_en_cours()
+            self.actualiser()
+
+    def annuler_derniere_saisie(self):
+        s = c.derniere_saisie()
+        if self.dialogue:
+            return
+        self.dialogue = True
+        try:
+            if not s:
+                QtWidgets.QMessageBox.information(None, 'Suivi du temps', 'Aucune saisie à annuler.')
+                return
+            quoi = s.tache if s.nature in ('Discussion', 'Réunion', 'Téléphone', 'Autre hors ordinateur') else s.nature
+            q = (f'Annuler la dernière saisie ?\n\n{s.nature} : {quoi}\nle {s.debut:%d.%m} de {s.debut:%H:%M} à {s.fin:%H:%M} '
+                 f'({c.format_duree((s.fin - s.debut).total_seconds())})\n\nLe temps reviendra au relevé automatique.')
+            ok = QtWidgets.QMessageBox.question(None, 'Suivi du temps', q) == QtWidgets.QMessageBox.Yes
+        finally:
+            self.dialogue = False
+        if ok:
+            c.retirer_derniere_saisie()
+            self.actualiser()
 
     def discussion_passee(self):
         if self.dialogue:
@@ -637,6 +686,7 @@ class Suivi(QtCore.QObject):
         try:
             enc = c.lire_en_cours()
             self.action_terminer.setVisible(bool(enc))
+            self.action_annuler.setVisible(bool(enc))
             if enc:
                 self.action_terminer.setText(f'Terminer : {enc.tache}…')
             actuel = self.projet_par_defaut()
@@ -683,19 +733,51 @@ def creer_application() -> QtWidgets.QApplication:
 
 def lancer_enregistreur() -> None:
     """Démarre l'enregistreur s'il ne tourne pas (il s'arrête seul s'il tourne déjà)."""
-    pythonw = Path(sys.executable).with_name('pythonw.exe')
-    exe = str(pythonw if pythonw.exists() else sys.executable)
-    subprocess.Popen([exe, '-m', 'suivi_temps.enregistreur'], cwd=str(c.RACINE),
+    if c.EXE:
+        commande = [sys.executable, 'enregistreur']
+    else:
+        pythonw = Path(sys.executable).with_name('pythonw.exe')
+        commande = [str(pythonw if pythonw.exists() else sys.executable), '-m', 'suivi_temps.enregistreur']
+    subprocess.Popen(commande, cwd=str(Path(sys.executable).parent if c.EXE else c.RACINE),
                      creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW, close_fds=True)
 
 
-def main() -> None:
+def rendre_icone_visible() -> None:
+    """Windows range l'icône d'un nouveau programme dans le menu caché : on la met près de l'horloge,
+    sauf si l'utilisateur a déjà fait un choix."""
+    import winreg
+    moi = os.path.normcase(os.path.abspath(sys.executable))
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Control Panel\NotifyIconSettings') as racine:
+            for i in range(winreg.QueryInfoKey(racine)[0]):
+                nom = winreg.EnumKey(racine, i)
+                with winreg.OpenKey(racine, nom, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+                    try:
+                        chemin = winreg.QueryValueEx(k, 'ExecutablePath')[0]
+                    except OSError:
+                        continue
+                    if os.path.normcase(chemin) != moi:
+                        continue
+                    try:
+                        winreg.QueryValueEx(k, 'IsPromoted')
+                    except OSError:
+                        winreg.SetValueEx(k, 'IsPromoted', 0, winreg.REG_DWORD, 1)
+    except OSError:
+        pass
+
+
+def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--afficher', action='store_true', help="ouvre la fenêtre « Aujourd'hui » au démarrage")
-    args = p.parse_args()
+    args = p.parse_args(argv)
+    if c.EXE:
+        from . import installer
+        if not installer.est_exe_installe():   # exe téléchargé : il s'installe dans le profil puis se relance
+            installer.installer()
+            return
 
-    verrou = win32.InstanceUnique('Local\\SuiviTemps-Direct')
-    signal = win32.Signal('Local\\SuiviTemps-Direct-Afficher')
+    verrou = win32.InstanceUnique(c.VERROU_ICONE)
+    signal = win32.Signal(c.SIGNAL_AFFICHER)
     if verrou.deja_lancee:   # l'icône tourne déjà : on lui demande d'afficher sa fenêtre
         signal.envoyer()
         return
@@ -705,6 +787,7 @@ def main() -> None:
     suivi = Suivi()
     suivi.actualiser()
     suivi.minuteur.start()
+    QtCore.QTimer.singleShot(8000, rendre_icone_visible)
     ecoute = QtCore.QTimer(interval=400)
     ecoute.timeout.connect(lambda: signal.recu() and not suivi.dialogue and suivi.fenetre.afficher())
     ecoute.start()

@@ -13,6 +13,9 @@ import csv
 import io
 import json
 import os
+import shutil
+import sys
+import zlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -22,7 +25,24 @@ try:  # Le module "regex" accepte la syntaxe .NET des règles existantes (look-b
 except ImportError:  # pragma: no cover
     import re as re_regles
 
-RACINE = Path(os.environ.get('SUIVI_TEMPS_RACINE', Path(__file__).resolve().parent.parent))
+EXE = bool(getattr(sys, 'frozen', False))   # version SuiviTemps.exe (PyInstaller)
+
+
+def _racine() -> Path:
+    if os.environ.get('SUIVI_TEMPS_RACINE'):
+        return Path(os.environ['SUIVI_TEMPS_RACINE'])
+    if EXE:   # exe partagé : données dans le profil de chaque utilisateur
+        return Path(os.environ['APPDATA']) / 'SuiviTemps'
+    return Path(__file__).resolve().parent.parent   # version source : à côté du code
+
+
+RACINE = _racine()
+# Verrous d'instance unique ; une instance de test (SUIVI_TEMPS_RACINE) a les siens
+_SUFFIXE = ('-' + str(zlib.crc32(str(RACINE).lower().encode()))) if os.environ.get('SUIVI_TEMPS_RACINE') else ''
+VERROU_ENREGISTREUR = 'Local\\SuiviTemps-Activite' + _SUFFIXE
+VERROU_ICONE = 'Local\\SuiviTemps-Direct' + _SUFFIXE
+SIGNAL_AFFICHER = 'Local\\SuiviTemps-Direct-Afficher' + _SUFFIXE
+REGLES_DEFAUT = Path(__file__).resolve().parent / 'regles-defaut.csv'
 DONNEES = RACINE / 'donnees'
 RAPPORTS = RACINE / 'rapports'
 FICHIER_REGLES = RACINE / 'regles.csv'
@@ -137,6 +157,9 @@ class Classement:
 
     def actualiser(self) -> bool:
         """Relit les règles si le fichier a changé. Renvoie True s'il a été relu."""
+        if not self.fichier.exists() and REGLES_DEFAUT.exists():   # premier lancement : règles de base
+            self.fichier.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REGLES_DEFAUT, self.fichier)
         try:
             date_fichier = self.fichier.stat().st_mtime
         except FileNotFoundError:
@@ -216,6 +239,31 @@ def ajouter_saisie(debut: datetime, fin: datetime, tache: str, nature: str, note
         return
     ajouter_ligne_csv(FICHIER_MANUEL, ['Debut', 'Fin', 'Tache', 'Nature', 'Note'],
                       [ecrire_date(debut), ecrire_date(fin), tache, nature, note])
+
+
+def derniere_saisie() -> Saisie | None:
+    """Dernière saisie enregistrée (la plus récemment ajoutée à manuel.csv)."""
+    for m in reversed(lire_csv(FICHIER_MANUEL)):
+        try:
+            return Saisie(lire_date(m['Debut']), lire_date(m['Fin']), m.get('Tache') or '', m.get('Nature') or '', m.get('Note') or '')
+        except (KeyError, ValueError, TypeError, AttributeError):
+            continue
+    return None
+
+
+def retirer_derniere_saisie() -> Saisie | None:
+    """Annule la dernière saisie (mauvais clic) : retire la dernière ligne de manuel.csv."""
+    s = derniere_saisie()
+    if not s:
+        return None
+    lignes = FICHIER_MANUEL.read_text(encoding='utf-8-sig').splitlines(keepends=True)
+    debut = ecrire_date(s.debut)
+    for i in range(len(lignes) - 1, 0, -1):
+        if lignes[i].lstrip('"').startswith(debut):
+            del lignes[i]
+            break
+    FICHIER_MANUEL.write_text(''.join(lignes), encoding='utf-8-sig', newline='')
+    return s
 
 
 def lire_saisies() -> list[Saisie]:

@@ -107,6 +107,15 @@ def test_discussion_en_cours(c):
     assert c.lire_en_cours() is None
 
 
+def test_annuler_derniere_saisie(c):
+    c.ajouter_saisie(datetime(2026, 12, 9, 10), datetime(2026, 12, 9, 10, 15), 'A', 'Discussion')
+    c.ajouter_saisie(datetime(2026, 12, 9, 11), datetime(2026, 12, 9, 11, 5), 'B', 'Toilettes', 'note; "x"')
+    assert c.retirer_derniere_saisie().nature == 'Toilettes'
+    assert [s.tache for s in c.lire_saisies()] == ['A']
+    assert c.retirer_derniere_saisie().tache == 'A'
+    assert c.retirer_derniere_saisie() is None and c.lire_saisies() == []
+
+
 def test_ligne_incomplete_ignoree(c):
     j = date(2026, 12, 9)
     releve(c, j, [('2026-12-09T09:00:10', 10, 'EXCEL', 'a', 0, 0)])

@@ -277,14 +277,14 @@ def generer(debut: date, fin: date, seuil_inactif: int = c.SEUIL_INACTIF) -> Pat
     return chemin
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--periode', choices=PERIODES, default='Aujourdhui')
     a.add_argument('--debut', type=date.fromisoformat)
     a.add_argument('--fin', type=date.fromisoformat)
     a.add_argument('--seuil-inactif', type=int, default=c.SEUIL_INACTIF)
     a.add_argument('--sans-ouvrir', action='store_true')
-    args = a.parse_args()
+    args = a.parse_args(argv)
     debut, fin = (args.debut, args.fin or args.debut) if args.debut else bornes(args.periode)
     chemin = generer(debut, fin, args.seuil_inactif)
     print(f'Rapport : {chemin}')

@@ -18,6 +18,21 @@ Crée le démarrage automatique à l'ouverture de session et le dossier **Suivi 
 menu Démarrer (rapports, règles, icône), puis démarre le suivi.
 `python -m suivi_temps.installer --desinstaller` arrête tout et retire les raccourcis ; les relevés restent.
 
+## Version exe (pour les collègues)
+
+`.\construire-exe.ps1` produit `dist\SuiviTemps.exe` (un seul fichier, ~40 Mo, rien d'autre à installer).
+Chez le collègue, un double-clic suffit, sans droits admin :
+
+- l'exe se copie dans `%LOCALAPPDATA%\Programs\SuiviTemps`, crée le démarrage automatique et le
+  menu Démarrer **Suivi du temps** (avec « Désinstaller »), puis ouvre la fenêtre du jour ;
+- ses relevés, rapports et règles sont dans `%APPDATA%\SuiviTemps`, propres à chacun et jamais envoyés ;
+- il part de règles génériques (`suivi_temps\regles-defaut.csv` : numéro de mandat à 6 chiffres,
+  FileMaker = Admin, outils) que chacun complète dans **Règles de classement** ;
+- pour mettre à jour, relancer le nouvel exe : il remplace l'ancien.
+
+L'exe n'est pas signé : au premier lancement d'un fichier reçu par Teams ou un navigateur,
+Windows peut afficher « Windows a protégé votre ordinateur » → *Informations complémentaires* → *Exécuter quand même*.
+
 ## Utilisation
 
 L'icône près de l'horloge change de couleur selon l'état :
@@ -34,6 +49,8 @@ L'icône près de l'horloge change de couleur selon l'état :
   *Discussion avec un collègue*, *Réunion*, *Téléphone* comptent sur le projet choisi ;
   *Pause* et *Toilettes* comptent dans le temps de travail, sur une ligne « Pauses » à part ;
   *Personnel* ne compte pas. *Ignorer* laisse le temps à la fenêtre ouverte.
+- **Annuler** (clic droit) : *Annuler la discussion en cours* (démarrée par erreur, rien n'est compté) ;
+  *Annuler la dernière saisie* (mauvais clic dans « De retour ? », discussion mal saisie).
 - **Rapports** (menu Démarrer ou clic droit) : page HTML par projet, par jour, déroulé de la
   journée, temps sans projet identifié, et un CSV des heures par projet et par jour.
 
