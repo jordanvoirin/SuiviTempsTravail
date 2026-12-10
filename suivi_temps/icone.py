@@ -439,20 +439,26 @@ class DialogueChoixProjet(DialogueBase):
 
 
 class DialogueReattribuer(DialogueBase):
-    """Réattribuer une plage horaire à un projet (mode « plage ») ou changer de projet
-    à partir d'une heure passée (mode « depuis », aujourd'hui)."""
+    """Réattribuer une plage horaire à un projet (mode « plage »), supprimer une tranche (mode « supprimer »)
+    ou changer de projet à partir d'une heure passée (mode « depuis », aujourd'hui)."""
+    TITRES = {'plage': 'Réattribuer une plage', 'supprimer': 'Supprimer une tranche',
+              'depuis': 'Changer de projet depuis…'}
+    TEXTES = {'plage': "Le temps sur l'ordinateur entre ces heures ira à ce projet. Les discussions et pauses "
+                       "saisies ne changent pas.",
+              'supprimer': "Le temps sur l'ordinateur entre ces heures ne sera plus compté. Les discussions et pauses "
+                           "saisies ne changent pas. Pour rétablir le temps : supprimer la tranche dans l'onglet "
+                           "« Discussions et pauses ».",
+              'depuis': "Tout le temps sur l'ordinateur depuis cette heure ira à ce projet, qui devient le projet "
+                        "en cours (pour un changement de projet oublié)."}
 
     def __init__(self, mode: str, jour: date, debut: datetime, fin: datetime, projets: list[str],
                  projet: str, icone: QtGui.QIcon):
-        super().__init__('Réattribuer une plage' if mode == 'plage' else 'Changer de projet depuis…', icone)
+        super().__init__(self.TITRES[mode], icone)
         self.mode, self.jour_choisi = mode, jour
         self.setMinimumWidth(440)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
-        texte = ("Le temps sur l'ordinateur entre ces heures ira à ce projet. Les discussions et pauses "
-                 "saisies ne changent pas." if mode == 'plage' else
-                 "Tout le temps sur l'ordinateur depuis cette heure ira à ce projet, qui devient le projet en cours "
-                 "(pour un changement de projet oublié).")
+        texte = self.TEXTES[mode]
         m = label(texte, 'libelle')
         m.setWordWrap(True)
         lay.addWidget(m)
@@ -463,38 +469,42 @@ class DialogueReattribuer(DialogueBase):
         self.t_debut, self.t_fin = champ_heure(debut), champ_heure(fin)
         heures = QtWidgets.QHBoxLayout()
         heures.addWidget(self.t_debut)
-        if mode == 'plage':
+        if mode == 'depuis':
+            heures.addWidget(label("jusqu'à maintenant", 'discret'))
+        else:
             heures.addWidget(label('à', 'libelle'))
             heures.addWidget(self.t_fin)
             heures.addWidget(label(f'le {jour:%d.%m.%Y}', 'discret'))
-        else:
-            heures.addWidget(label("jusqu'à maintenant", 'discret'))
         heures.addStretch()
-        g.addRow(label('Projet', 'libelle'), self.cb)
-        g.addRow(label('De' if mode == 'plage' else 'Depuis', 'libelle'), heures)
+        if mode != 'supprimer':
+            g.addRow(label('Projet', 'libelle'), self.cb)
+        else:
+            self.cb.hide()
+        g.addRow(label('Depuis' if mode == 'depuis' else 'De', 'libelle'), heures)
         lay.addLayout(g)
         h = QtWidgets.QHBoxLayout()
         h.addStretch()
-        ok, an = bouton('Réattribuer' if mode == 'plage' else 'Changer'), bouton('Annuler', False)
+        ok = bouton({'plage': 'Réattribuer', 'supprimer': 'Supprimer la tranche', 'depuis': 'Changer'}[mode])
+        an = bouton('Annuler', False)
         ok.setDefault(True)
         ok.clicked.connect(self.valider)
         an.clicked.connect(self.reject)
         h.addWidget(ok)
         h.addWidget(an)
         lay.addLayout(h)
-        self.cb.setFocus()
+        (self.t_debut if mode == 'supprimer' else self.cb).setFocus()
 
     def resultat(self) -> dict:
         maintenant = datetime.now().replace(microsecond=0)
         d = avec_heure(self.jour_choisi, self.t_debut)
-        f = avec_heure(self.jour_choisi, self.t_fin) if self.mode == 'plage' else maintenant
-        if self.mode == 'plage' and self.t_fin.time() == QtCore.QTime(23, 59):
+        f = maintenant if self.mode == 'depuis' else avec_heure(self.jour_choisi, self.t_fin)
+        if self.mode != 'depuis' and self.t_fin.time() == QtCore.QTime(23, 59):
             f = c.fin_du_jour(f)
         return {'projet': self.cb.currentText().strip(), 'debut': d, 'fin': min(f, maintenant)}
 
     def valider(self):
         r = self.resultat()
-        if not r['projet']:
+        if self.mode != 'supprimer' and not r['projet']:
             QtWidgets.QMessageBox.information(self, 'Suivi du temps', 'Indique le projet.')
         elif r['fin'] <= r['debut']:
             QtWidgets.QMessageBox.information(self, 'Suivi du temps', "L'heure de début doit être avant l'heure de fin"
@@ -537,8 +547,9 @@ class DialogueCorrections(DialogueBase):
         self.plages = arbre(['De', 'À', 'Projet', 'Actif'], 2)
         self.plages.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         reattribuer = bouton('Réattribuer…', True, 'Mettre la plage choisie (ou plusieurs) sur un autre projet')
-        self.onglets.addTab(self._page(self.plages, 'Sélectionne une ou plusieurs plages, puis « Réattribuer… ».',
-                                       [reattribuer]), 'Déroulé')
+        suppr_tranche = bouton('Supprimer la tranche…', False, 'Ne plus compter le temps de cette plage (ou de plusieurs)')
+        self.onglets.addTab(self._page(self.plages, 'Sélectionne une ou plusieurs plages, puis « Réattribuer… » '
+                                       'ou « Supprimer la tranche… ».', [reattribuer, suppr_tranche]), 'Déroulé')
         # Saisies
         self.saisies = arbre(['De', 'À', 'Nature', 'Projet', 'Note'], 3)
         modifier, supprimer, ajouter = (bouton('Modifier…'), bouton('Supprimer', False),
@@ -565,6 +576,7 @@ class DialogueCorrections(DialogueBase):
 
         self.jour.dateChanged.connect(lambda _: self.recharger())
         reattribuer.clicked.connect(self.reattribuer)
+        suppr_tranche.clicked.connect(self.supprimer_tranche)
         self.plages.itemDoubleClicked.connect(lambda *_: self.reattribuer())
         modifier.clicked.connect(self.modifier_saisie)
         self.saisies.itemDoubleClicked.connect(lambda *_: self.modifier_saisie())
@@ -658,27 +670,36 @@ class DialogueCorrections(DialogueBase):
         QtWidgets.QMessageBox.information(self, 'Suivi du temps', texte)
 
     # --- actions ---
-    def reattribuer(self):
+    def _dialogue_plages(self, mode: str) -> dict | None:
+        """Ouvre le dialogue de réattribution ou de suppression, prérempli avec les plages sélectionnées."""
         jour = self.jour_choisi()
         choisies = [it.data(0, Qt.UserRole) for it in self.plages.selectedItems()]
         if any(p.manuel for p in choisies):
             self._info('Les discussions et pauses saisies à la main se modifient dans l’onglet « Discussions et pauses ».')
             self.onglets.setCurrentIndex(1)
-            return
+            return None
+        projet = ''
         if choisies:
             debut, fin = min(p.debut for p in choisies), max(p.fin for p in choisies)
-            projet = choisies[0].projet if len({p.projet for p in choisies}) == 1 else ''
-            if projet == c.SANS_PROJET:
-                projet = ''
+            if len({p.projet for p in choisies}) == 1 and choisies[0].projet != c.SANS_PROJET:
+                projet = choisies[0].projet
         else:
             maintenant = datetime.now().replace(second=0, microsecond=0)
             fin = maintenant if jour == maintenant.date() else datetime.combine(jour, datetime.min.time()).replace(hour=12)
             debut = fin - timedelta(hours=1)
-        d = DialogueReattribuer('plage', jour, debut, fin, self.app.projets(), projet if choisies else '',
-                                self.app.icone_projet)
-        if d.exec_() == QtWidgets.QDialog.Accepted:
-            r = d.resultat()
+        d = DialogueReattribuer(mode, jour, debut, fin, self.app.projets(), projet, self.app.icone_projet)
+        return d.resultat() if d.exec_() == QtWidgets.QDialog.Accepted else None
+
+    def reattribuer(self):
+        r = self._dialogue_plages('plage')
+        if r:
             c.ajouter_correction(r['debut'], r['fin'], r['projet'])
+            self._modifie()
+
+    def supprimer_tranche(self):
+        r = self._dialogue_plages('supprimer')
+        if r:
+            c.supprimer_tranche(r['debut'], r['fin'])
             self._modifie()
 
     def _saisie_choisie(self):

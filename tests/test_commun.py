@@ -256,3 +256,20 @@ def test_pause_close_a_minuit(c):
     assert c.lire_pause_en_cours() is None
     (_, s), = c.lire_saisies_fichier()
     assert (s.nature, s.fin) == (c.HORS_SUIVI, datetime(2026, 12, 9, 23, 59, 59))
+
+
+# ---------- Supprimer une tranche (issue 3) ----------
+def test_supprimer_tranche(c):
+    j = _journee_mandat_a(c)
+    avant = c.fichier_jour(j).read_bytes()
+    c.ajouter_saisie(datetime(2026, 12, 9, 14, 20), datetime(2026, 12, 9, 14, 30), 'Mandat D', 'Discussion')
+    assert not c.supprimer_tranche(datetime(2026, 12, 9, 15), datetime(2026, 12, 9, 14))
+    assert c.supprimer_tranche(datetime(2026, 12, 9, 14), datetime(2026, 12, 9, 15))
+    t = c.totaux(c.lire_echantillons(j, j, c.Classement()))
+    # 14:10 à 15:00 retirés (6 échantillons), la discussion dans la tranche reste comptée
+    assert t.par_projet == {'Mandat A': 18 * 600, 'Mandat D': 600}
+    assert c.fichier_jour(j).read_bytes() == avant
+    (i, s), = [x for x in c.lire_saisies_fichier() if x[1].nature == c.HORS_SUIVI]
+    assert s.note == c.NOTE_TRANCHE_SUPPRIMEE
+    c.supprimer_saisie(i)
+    assert c.totaux(c.lire_echantillons(j, j, c.Classement())).par_projet == {'Mandat A': 23 * 600, 'Mandat D': 600}
