@@ -42,15 +42,32 @@ L'icône près de l'horloge change de couleur selon l'état :
 | Bleu | classement automatique d'après la fenêtre active |
 | Vert | projet choisi à la main : tout le temps actif va à ce projet |
 | Orange | discussion / réunion en cours |
+| Gris (symbole pause) | suivi en pause : rien n'est compté |
 
 - **Clic gauche** : fenêtre du jour (temps par projet, en direct) et choix du projet en cours.
 - **Clic droit > Je travaille sur ▸** : changer de projet en un clic, ou revenir à l'automatique.
+  *Changer depuis…* (ou *Depuis…* dans la fenêtre du jour) répare un changement oublié : « j'aurais dû
+  passer à B à 13:30 » → le temps depuis 13:30 va à B, qui devient le projet en cours.
+- **Mettre le suivi en pause** (clic droit ou fenêtre du jour) : rien n'est compté, ni projet ni pauses,
+  jusqu'à *Reprendre le suivi*. Une discussion en cours est terminée à ce moment-là. Pas de fenêtre
+  « De retour ? » pendant la pause ; rappel au bout de 2 h puis toutes les heures ; une pause oubliée
+  le soir est close à minuit. La pause est enregistrée comme une saisie « Hors suivi », modifiable après coup.
 - **Retour après 5 min d'absence** : une fenêtre demande ce que c'était.
   *Discussion avec un collègue*, *Réunion*, *Téléphone* comptent sur le projet choisi ;
   *Pause* et *Toilettes* comptent dans le temps de travail, sur une ligne « Pauses » à part ;
   *Personnel* ne compte pas. *Ignorer* laisse le temps à la fenêtre ouverte.
 - **Annuler** (clic droit) : *Annuler la discussion en cours* (démarrée par erreur, rien n'est compté) ;
   *Annuler la dernière saisie* (mauvais clic dans « De retour ? », discussion mal saisie).
+- **Corriger la journée…** (clic droit, ou *Corriger…* dans la fenêtre du jour), pour aujourd'hui ou un jour passé :
+  - *Déroulé* : la journée par plages ; sélectionner une ou plusieurs plages puis *Réattribuer…* les met
+    sur un autre projet (oubli de changement, erreur de classement) ;
+  - *Discussions et pauses* : modifier (projet, nature, note, début, fin ou durée) ou supprimer n'importe
+    quelle saisie, en ajouter une ; par ex. renommer « 112110 » en « Mandat 112110 » ;
+  - *Corrections* : les plages réattribuées ; en supprimer une rétablit le classement d'origine ;
+  - *Totaux* : le temps par projet du jour, recalculé après chaque modification.
+  Les relevés ne sont jamais modifiés : les corrections sont dans `donnees\corrections.csv`.
+- **Saisir une discussion** : début, fin et durée se règlent l'un par l'autre ; *Saisir une discussion
+  passée* permet de choisir le jour ; une discussion qui passe minuit peut être terminée.
 - **Rapports** (menu Démarrer ou clic droit) : page HTML par projet, par jour, déroulé de la
   journée, temps sans projet identifié, et un CSV des heures par projet et par jour.
 
@@ -75,7 +92,8 @@ Une ligne par règle dans `regles.csv` : `Tache;Motif;Champ;Du;Au`. Le motif est
 régulière insensible à la casse (module `regex`, compatible avec la syntaxe .NET), appliquée au
 titre de la fenêtre, au processus ou aux deux. `Mandat $1` reprend le numéro capturé. Les règles
 s'appliquent au moment du rapport : en modifier une reclasse tout l'historique. Ordre de priorité :
-saisie manuelle (discussion, pause…) > projet choisi dans l'icône > règles.
+saisie manuelle (discussion, pause, suivi en pause…) > correction (*Corriger la journée*, la plus
+récente l'emporte) > projet choisi dans l'icône > règles.
 
 ## Tests
 
