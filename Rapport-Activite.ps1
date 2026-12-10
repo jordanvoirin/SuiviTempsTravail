@@ -59,15 +59,15 @@ $total = ($echantillons | Measure-Object Duree -Sum).Sum
 if (-not $total) { $total = 0 }
 $parTache = $echantillons | Group-Object Tache | ForEach-Object {
     [pscustomobject]@{ Tache = $_.Name; Secondes = ($_.Group | Measure-Object Duree -Sum).Sum }
-} | Sort-Object @{ e = { $_.Tache -eq $sansProjet } }, @{ e = 'Secondes'; Descending = $true }   # projets d'abord, "sans projet" en dernier
+} | Sort-Object @{ e = { Get-RangCategorie $_.Tache } }, @{ e = 'Secondes'; Descending = $true }   # projets, puis pauses, puis "sans projet"
 $jours = $echantillons | Group-Object { $_.Jour.ToString('yyyy-MM-dd') } | Sort-Object Name
 
 # Couleurs : les 7 tâches principales ont une teinte fixe, le reste est regroupé en "Autres"
 $teintes = @('s1', 's2', 's3', 's4', 's5', 's6', 's7')
 $couleur = @{}
 $i = 0
-foreach ($t in $parTache) { if ($i -lt 7 -and $t.Tache -ne $sansProjet) { $couleur[$t.Tache] = $teintes[$i]; $i++ } }
-function Get-Couleur([string]$tache) { if ($couleur.ContainsKey($tache)) { $couleur[$tache] } else { 'autre' } }
+foreach ($t in $parTache) { if ($i -lt 7 -and (Get-RangCategorie $t.Tache) -eq 0) { $couleur[$t.Tache] = $teintes[$i]; $i++ } }
+function Get-Couleur([string]$tache) { if ($tache -eq $categoriePause) { 'pause' } elseif ($couleur.ContainsKey($tache)) { $couleur[$tache] } else { 'autre' } }
 
 $culture = [Globalization.CultureInfo]::GetCultureInfo('fr-CH')
 $libellePeriode = if ($Debut -eq $Fin) { $Debut.ToString('dddd d MMMM yyyy', $culture) } else { $Debut.ToString('d MMM', $culture) + ' – ' + $Fin.ToString('d MMM yyyy', $culture) }
@@ -87,7 +87,7 @@ Add @"
  --vert:#85bd3f;--vert-fonce:#6f9e35;--vert-tres-fonce:#4f7126;--bleu:#0e4582;--bleu-fonce:#0a315d;
  --fond:#f6f6f6;--carte:#ffffff;--ligne:#e4e4e4;--gris:#95999b;--texte:#121212;--texte-2:#5f6366;
  /* Projets : vert Triform en tête, puis teintes validées (daltonisme, écart de luminosité) */
- --s1:#85bd3f;--s2:#2f6db3;--s3:#f47230;--s4:#8e6bd9;--s5:#00a3c4;--s6:#d14d8c;--s7:#f2a600;--autre:#c4c7c9}
+ --s1:#85bd3f;--s2:#2f6db3;--s3:#f47230;--s4:#8e6bd9;--s5:#00a3c4;--s6:#d14d8c;--s7:#f2a600;--autre:#c4c7c9;--pause:#9fb3c8}
 body{margin:0;background:#f6f6f6}
 .viz-root{color:var(--texte);font:14px/1.5 Montserrat,"Segoe UI",system-ui,sans-serif;min-height:100vh}
 .entete{background:var(--bleu);color:#fff;padding:22px 40px 20px;border-bottom:5px solid var(--vert)}
@@ -120,7 +120,7 @@ tr.total td{font-weight:700;background:#f1f4f8;color:var(--bleu-fonce)}
 .jour{margin-bottom:16px} .jour .titre{display:flex;justify-content:space-between;font-size:13px}
 .jour .titre b{color:var(--bleu-fonce)} .jour .titre b::first-letter{text-transform:uppercase} .jour .titre span{color:var(--texte-2)}
 .legende{display:flex;flex-wrap:wrap;gap:4px 18px;margin:4px 0 14px;font-size:13px}
-.s1{background:var(--s1)}.s2{background:var(--s2)}.s3{background:var(--s3)}.s4{background:var(--s4)}.s5{background:var(--s5)}.s6{background:var(--s6)}.s7{background:var(--s7)}.autre{background:var(--autre)}
+.s1{background:var(--s1)}.s2{background:var(--s2)}.s3{background:var(--s3)}.s4{background:var(--s4)}.s5{background:var(--s5)}.s6{background:var(--s6)}.s7{background:var(--s7)}.autre{background:var(--autre)}.pause{background:var(--pause)}
 td.titre{max-width:620px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .note{color:var(--texte-2);font-size:12px;max-width:900px;margin:-4px 0 12px}
 code{background:#eef3e6;color:var(--vert-tres-fonce);padding:1px 5px;border-radius:3px}
@@ -145,9 +145,12 @@ if ($echantillons.Count -eq 0) {
     Add '<div class="tuiles">'
     Add "<div class='tuile'><b>$(Format-Duree $total)</b><span>temps actif total</span></div>"
     $horsPC = ($echantillons | Where-Object Manuel | Measure-Object Duree -Sum).Sum
+    $pauses = ($echantillons | Where-Object Tache -eq $categoriePause | Measure-Object Duree -Sum).Sum
+    $horsPC = ($echantillons | Where-Object { $_.Manuel -and $_.Tache -ne $categoriePause } | Measure-Object Duree -Sum).Sum
     if ($horsPC) { Add "<div class='tuile'><b>$(Format-Duree $horsPC)</b><span>dont discussions, réunions, téléphone</span></div>" }
+    if ($pauses) { Add "<div class='tuile secondaire'><b>$(Format-Duree $pauses)</b><span>dont pauses et toilettes</span></div>" }
     if ($nbJours -gt 1) { Add "<div class='tuile'><b>$(Format-Duree ($total / $nbJours))</b><span>moyenne sur $nbJours jours</span></div>" }
-    Add "<div class='tuile'><b>$(@($parTache | Where-Object Tache -ne $sansProjet).Count)</b><span>projets</span></div>"
+    Add "<div class='tuile'><b>$(@($parTache | Where-Object { (Get-RangCategorie $_.Tache) -eq 0 }).Count)</b><span>projets</span></div>"
     Add "<div class='tuile secondaire'><b>$([int][Math]::Round(100 * $nonClasse / $total)) %</b><span>sans projet identifié</span></div>"
     Add '</div>'
 
@@ -189,7 +192,7 @@ if ($echantillons.Count -eq 0) {
 
     Add '<h2>Déroulé de la journée</h2><div class="legende">'
     foreach ($t in $parTache) { if ($couleur.ContainsKey($t.Tache)) { Add "<span><span class='pastille $($couleur[$t.Tache])'></span>$(Enc $t.Tache)</span>" } }
-    Add "<span><span class='pastille autre'></span>Autres projets et sans projet</span></div>"
+    Add "<span><span class='pastille pause'></span>Pauses</span><span><span class='pastille autre'></span>Autres projets et sans projet</span></div>"
     foreach ($j in $jours) {
         $jSecs = ($j.Group | Measure-Object Duree -Sum).Sum
         $prem = ($j.Group | Select-Object -First 1).Instant; $dern = ($j.Group | Select-Object -Last 1).Instant

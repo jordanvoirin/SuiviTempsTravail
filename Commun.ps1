@@ -14,12 +14,18 @@ $processusPassifs = @('ms-teams', 'Teams', 'Zoom', 'vlc', 'Video.UI')
 # Catégories d'outils qui ne sont pas des projets : pas proposées dans la liste des discussions
 $tachesOutils = @('Non classé', 'Mails', 'Navigateur web', 'Claude', 'PDF', 'Explorateur de fichiers', 'Réunions / Teams')
 
-# Absences déclarées qui ne sont pas du travail : elles effacent le relevé de la période
-# (on n'était pas devant l'écran) sans compter de temps.
-$naturesHorsTravail = @('Pause', 'Toilettes', 'Personnel')
+# Pauses et toilettes : comptées dans le temps de travail, mais sur une ligne à part
+$naturesPause = @('Pause', 'Toilettes')
+$categoriePause = 'Pauses'
+# Absences personnelles : elles effacent le relevé de la période (on n'était pas devant
+# l'écran) sans compter de temps.
+$naturesHorsTravail = @('Personnel')
 
 # Ce qui n'est pas un projet (outils, non classé) est regroupé sous ce libellé
 $sansProjet = 'Sans projet identifié'
+# Ordre d'affichage : projets (0), pauses (1), sans projet (2)
+function Get-RangCategorie([string]$p) { if ($p -eq $sansProjet) { 2 } elseif ($p -eq $categoriePause) { 1 } else { 0 } }
+
 function Get-Projet([string]$tache) {
     if (-not $tache -or $tachesOutils -contains $tache -or $tache -like '*(non classé)*') { return $sansProjet }
     return $tache
@@ -131,7 +137,9 @@ function Read-SaisiesManuelles {
             $liste.Add([pscustomobject]@{
                 Debut = [datetime]::ParseExact($m.Debut, 'yyyy-MM-ddTHH:mm:ss', $null)
                 Fin   = [datetime]::ParseExact($m.Fin, 'yyyy-MM-ddTHH:mm:ss', $null)
-                Tache = $m.Tache; Nature = $m.Nature; Note = $m.Note; EnCours = $false
+                # Pause, toilettes : toutes regroupées dans la catégorie "Pauses"
+                Tache = if ($naturesPause -contains $m.Nature) { $categoriePause } else { $m.Tache }
+                Nature = $m.Nature; Note = $m.Note; EnCours = $false
             })
         }
     }
@@ -233,7 +241,7 @@ function Read-Echantillons([datetime]$Debut, [datetime]$Fin, [int]$SeuilInactif 
     }
     # Les saisies manuelles, coupées à minuit si besoin
     foreach ($m in $manuels) {
-        if ($naturesHorsTravail -contains $m.Nature) { continue }   # pause, toilettes : pas du temps de travail
+        if ($naturesHorsTravail -contains $m.Nature) { continue }   # personnel : pas du temps de travail
         $d = $m.Debut
         while ($d -lt $m.Fin) {
             $f = if ($m.Fin -lt $d.Date.AddDays(1)) { $m.Fin } else { $d.Date.AddDays(1).AddSeconds(-1) }

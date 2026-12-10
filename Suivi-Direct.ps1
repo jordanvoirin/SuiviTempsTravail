@@ -124,7 +124,7 @@ function Get-TotauxJour {
         $parTache[$projet] += $e.Duree; $total += $e.Duree
     }
     foreach ($m in $manuels) {
-        if ($naturesHorsTravail -contains $m.Nature) { continue }   # pause, toilettes : pas du temps de travail
+        if ($naturesHorsTravail -contains $m.Nature) { continue }   # personnel : pas du temps de travail
         $d = if ($m.Debut -lt $j0) { $j0 } else { $m.Debut }
         $f = if ($m.Fin -gt $j1) { $j1 } else { $m.Fin }
         $s = ($f - $d).TotalSeconds
@@ -161,7 +161,7 @@ function Get-TachesProposees {
     $recentes = @($choisis | Sort-Object Debut -Descending | ForEach-Object Projet | Select-Object -Unique -First 8)
     $autres = @($poids.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object Key)
     $liste = @($recentes + $autres + @('Admin', 'Interne / divers')) |
-        Where-Object { $_ -and (Get-Projet $_) -ne $sansProjet -and $naturesHorsTravail -notcontains $_ } |
+        Where-Object { $_ -and (Get-Projet $_) -ne $sansProjet -and $naturesHorsTravail -notcontains $_ -and $naturesPause -notcontains $_ -and $_ -ne $categoriePause } |
         Select-Object -Unique
     $script:proposees = $liste
     $script:proposeesDate = Get-Date
@@ -404,7 +404,7 @@ function Show-Absence([datetime]$debut, [datetime]$fin) {
             @('Pause', 'Pause', 14, 212, 142, $false),
             @('Toilettes', 'Toilettes', 163, 212, 142, $false),
             @('Personnel', 'Personnel', 312, 212, 142, $false))
-        $horsTravail = $naturesHorsTravail
+        $horsTravail = $naturesPause + $naturesHorsTravail   # boutons qui n'exigent pas de projet
         foreach ($def in $boutons) {
             $b = New-Object System.Windows.Forms.Button
             $b.Text = $def[0]; $b.Tag = $def[1]; $b.SetBounds($def[2], $def[3], $def[4], 40)
@@ -418,7 +418,7 @@ function Show-Absence([datetime]$debut, [datetime]$fin) {
             }.GetNewClosure())
             $f.Controls.Add($b)
         }
-        & $titre 'Hors travail (non compté)' 186
+        & $titre 'Pause (comptée à part)  ·  Personnel (non compté)' 186
         # --- Heures et "ignorer" ---
         $sep = New-Object System.Windows.Forms.Panel; $sep.SetBounds(14, 268, 440, 1); $sep.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#E4E4E4')
         $ld = New-Object System.Windows.Forms.Label; $ld.Text = 'De'; $ld.ForeColor = $cTexte2; $ld.SetBounds(14, 287, 24, 20)
@@ -439,7 +439,7 @@ function Show-Absence([datetime]$debut, [datetime]$fin) {
         $d = $debut.Date.Add($dpDebut.Value.TimeOfDay)
         $e = $fin.Date.Add($dpFin.Value.TimeOfDay)
         if ($e -le $d) { return $null }
-        $tache = if ($naturesHorsTravail -contains $choix.Nature) { $choix.Nature } else { $cb.Text.Trim() }
+        $tache = if ($naturesPause -contains $choix.Nature) { $categoriePause } elseif ($naturesHorsTravail -contains $choix.Nature) { $choix.Nature } else { $cb.Text.Trim() }
         return [pscustomobject]@{ Nature = $choix.Nature; Tache = $tache; Debut = $d; Fin = $e }
     } finally {
         $script:dialogue = $false
@@ -664,7 +664,7 @@ function Update-Affichage {
         $lblTotal.Text = "Total actif : $(Format-Duree $tot.Total)" + $(if ($tot.HorsPC) { " · dont $(Format-Duree $tot.HorsPC) discussions / réunions" } else { '' })
         $lv.BeginUpdate()
         $lv.Items.Clear()
-        foreach ($kv in ($tot.ParTache.GetEnumerator() | Sort-Object @{ e = { $_.Key -eq $sansProjet } }, @{ e = 'Value'; Descending = $true })) {
+        foreach ($kv in ($tot.ParTache.GetEnumerator() | Sort-Object @{ e = { Get-RangCategorie $_.Key } }, @{ e = 'Value'; Descending = $true })) {
             $it = New-Object System.Windows.Forms.ListViewItem([string]$kv.Key)
             [void]$it.SubItems.Add((Format-Duree $kv.Value))
             [void]$it.SubItems.Add($(if ($tot.Total) { '{0} %' -f [Math]::Round(100 * $kv.Value / $tot.Total) } else { '' }))

@@ -29,7 +29,8 @@ L'icône près de l'horloge change de couleur selon l'état :
 - **Clic droit > Je travaille sur ▸** : changer de projet en un clic, ou revenir à l'automatique.
 - **Retour après 5 min d'absence** : une fenêtre demande ce que c'était.
   *Discussion avec un collègue*, *Réunion*, *Téléphone* comptent sur le projet choisi ;
-  *Pause*, *Toilettes*, *Personnel* ne comptent pas. *Ignorer* laisse le temps à la fenêtre ouverte.
+  *Pause* et *Toilettes* comptent dans le temps de travail, sur une ligne « Pauses » à part ;
+  *Personnel* ne compte pas. *Ignorer* laisse le temps à la fenêtre ouverte.
 - **Rapports** (menu Démarrer ou clic droit) : page HTML par projet, par jour, déroulé de la
   journée, temps sans projet identifié, et un CSV des heures par projet et par jour.
 
