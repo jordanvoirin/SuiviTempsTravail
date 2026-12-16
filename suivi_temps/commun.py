@@ -631,6 +631,39 @@ def totaux(echantillons: list[Echantillon]) -> Totaux:
     return Totaux(par_projet, sum(par_projet.values()), hors_pc, pauses)
 
 
+def repartir_pauses(echantillons: list[Echantillon]) -> dict[date, dict[str, float]]:
+    """Pauses et toilettes de chaque jour réparties sur les activités du même jour, au prorata de leur durée.
+
+    Renvoie {jour: {projet: part de pause en s}}. Le temps sans projet identifié reçoit aussi sa part.
+    Un jour qui n'a que des pauses n'a rien sur quoi les répartir : elles restent sous « Pauses »."""
+    durees: dict[date, dict[str, float]] = {}
+    for e in echantillons:
+        d = durees.setdefault(e.jour, {})
+        d[e.projet] = d.get(e.projet, 0) + e.duree
+    parts: dict[date, dict[str, float]] = {}
+    for jour, d in durees.items():
+        pause = d.pop(CATEGORIE_PAUSE, 0)
+        base = sum(d.values())
+        if pause and base:
+            parts[jour] = {p: pause * s / base for p, s in d.items()}
+        elif pause:
+            parts[jour] = {CATEGORIE_PAUSE: pause}
+        else:
+            parts[jour] = {}
+    return parts
+
+
+def heures_dixiemes(durees: dict[str, float]) -> dict[str, float]:
+    """Durées (s) en heures arrondies au dixième (5.4), de sorte que leur somme soit le total arrondi :
+    les dixièmes restants vont aux activités les plus proches du dixième supérieur."""
+    dixiemes = {p: s / 360 for p, s in durees.items()}
+    resultat = {p: int(x) for p, x in dixiemes.items()}
+    reste = int(sum(dixiemes.values()) + 0.5) - sum(resultat.values())
+    for p in sorted(dixiemes, key=lambda p: (resultat[p] - dixiemes[p], p))[:reste]:
+        resultat[p] += 1
+    return {p: n / 10 for p, n in resultat.items()}
+
+
 def projets_proposes(classement: Classement, jours: int = 14) -> list[str]:
     """Projets proposés dans les listes : choisis récemment d'abord, puis les plus fréquents des 14 derniers jours."""
     classement.actualiser()

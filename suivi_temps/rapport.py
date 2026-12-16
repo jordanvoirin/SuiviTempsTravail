@@ -124,6 +124,15 @@ def generer(debut: date, fin: date, seuil_inactif: int = c.SEUIL_INACTIF) -> Pat
     for e in ech:
         jours.setdefault(e.jour, []).append(e)
     jours = dict(sorted(jours.items()))
+    parts_pause = c.repartir_pauses(ech)   # {jour: {projet: part des pauses du jour}}
+
+    def avec_pauses(j, p):
+        """Durée du projet ce jour-là, sa part des pauses comprise."""
+        travail = 0 if p == c.CATEGORIE_PAUSE else sum(e.duree for e in jours[j] if e.projet == p)
+        return travail + parts_pause[j].get(p, 0)
+
+    # Heures à saisir : par jour et par activité, pauses comprises, en dixièmes d'heure
+    a_saisir = {j: c.heures_dixiemes({p: v for p, _ in par_projet if (v := avec_pauses(j, p))}) for j in jours}
 
     # Couleurs : les 7 premiers projets ont une teinte fixe, le reste est regroupé en « Autres »
     couleur = {}
@@ -162,6 +171,23 @@ def generer(debut: date, fin: date, seuil_inactif: int = c.SEUIL_INACTIF) -> Pat
         add(f"<div class='tuile'><b>{sum(1 for p, _ in par_projet if c.rang_categorie(p) == 0)}</b><span>projets</span></div>")
         add(f"<div class='tuile secondaire'><b>{round(100 * sans / total)} %</b><span>sans projet identifié</span></div></div>")
 
+        # --- Heures à saisir ---
+        add("<h2>Heures à saisir</h2><p class='note'>En heures décimales, " + ("pauses et toilettes comprises, " if t.pauses else '')
+            + "arrondies au dixième (6 min) de sorte que la somme des activités corresponde au total du jour.</p>")
+        plusieurs = len(jours) > 1
+        add('<table><tr><th>Activité</th>' + ''.join(f"<th class='n'>{jour_court(j)}</th>" for j in jours)
+            + ('<th class="n">Total</th>' if plusieurs else '') + '</tr>')
+        for p, _ in par_projet:
+            valeurs = [a_saisir[j].get(p) for j in jours]
+            if all(v is None for v in valeurs):
+                continue
+            add(f"<tr><td><span class='pastille {coul(p)}'></span>{escape(p)}</td>"
+                + ''.join(f"<td class='n'>{'' if v is None else f'{v:.1f}'}</td>" for v in valeurs)
+                + (f"<td class='n'><b>{sum(v or 0 for v in valeurs):.1f}</b></td>" if plusieurs else '') + '</tr>')
+        sommes = [sum(d.values()) for d in a_saisir.values()]
+        add('<tr class="total"><td>Total</td>' + ''.join(f"<td class='n'>{v:.1f}</td>" for v in sommes)
+            + (f"<td class='n'>{sum(sommes):.1f}</td>" if plusieurs else '') + '</tr></table>')
+
         # --- Répartition par projet ---
         maxi = max(s for _, s in par_projet)
         add('<h2>Répartition par projet</h2><table><tr><th>Projet</th><th class="n">Durée</th><th class="n">Heures</th><th class="n">Part</th><th style="width:40%"></th></tr>')
@@ -171,6 +197,35 @@ def generer(debut: date, fin: date, seuil_inactif: int = c.SEUIL_INACTIF) -> Pat
                 f"<td class='n'>{c.format_duree(s)}</td><td class='n'>{heures(s)}</td><td class='n'>{pc} %</td>"
                 f"<td><div class='barre {k}' style='width:{100 * s / maxi:.1f}%'></div></td></tr>")
         add('</table>')
+
+        # --- Pauses et toilettes réparties sur les activités ---
+        if t.pauses:
+            add("<h2>Pauses réparties sur les activités</h2><p class='note'>Les pauses et toilettes de chaque jour sont réparties sur les activités "
+                "du même jour, en proportion de leur durée. Le total ne change pas.</p>")
+            add('<table><tr><th>Activité</th><th class="n">Durée</th><th class="n">Part des pauses</th><th class="n">Avec pauses</th><th class="n">Heures</th></tr>')
+            for p, s in par_projet:
+                part = sum(d.get(p, 0) for d in parts_pause.values())
+                if p == c.CATEGORIE_PAUSE:
+                    if not part:
+                        continue
+                    nom_p, s = 'Pauses non réparties (jour sans autre activité)', 0
+                else:
+                    nom_p = p
+                add(f"<tr><td><span class='pastille {coul(p)}'></span>{escape(nom_p)}</td><td class='n'>{c.format_duree(s)}</td>"
+                    f"<td class='n'>+ {c.format_duree(part)}</td><td class='n'><b>{c.format_duree(s + part)}</b></td><td class='n'>{heures(s + part)}</td></tr>")
+            add(f"<tr class='total'><td>Total</td><td class='n'>{c.format_duree(total - t.pauses)}</td><td class='n'>+ {c.format_duree(t.pauses)}</td>"
+                f"<td class='n'>{c.format_duree(total)}</td><td class='n'>{heures(total)}</td></tr></table>")
+            if len(jours) > 1:
+                add("<details><summary>Par jour, pauses comprises</summary><table><tr><th>Activité</th>"
+                    + ''.join(f"<th class='n'>{jour_court(j)}</th>" for j in jours) + '<th class="n">Total</th></tr>')
+                for p, _ in par_projet:
+                    valeurs = [avec_pauses(j, p) for j in jours]
+                    if sum(valeurs):
+                        add(f"<tr><td><span class='pastille {coul(p)}'></span>{escape(p)}</td>"
+                            + ''.join(f"<td class='n'>{c.format_duree(v) if v else ''}</td>" for v in valeurs)
+                            + f"<td class='n'><b>{c.format_duree(sum(valeurs))}</b></td></tr>")
+                add('<tr class="total"><td>Total</td>' + ''.join(f"<td class='n'>{c.format_duree(somme(l))}</td>" for l in jours.values())
+                    + f"<td class='n'>{c.format_duree(total)}</td></tr></table></details>")
 
         # --- Projets × jours ---
         if len(jours) > 1:
@@ -267,13 +322,14 @@ def generer(debut: date, fin: date, seuil_inactif: int = c.SEUIL_INACTIF) -> Pat
     if ech:
         with open(c.RAPPORTS / f'recap_{nom}.csv', 'w', encoding='utf-8-sig', newline='') as f:
             w = csv.writer(f, delimiter=';', lineterminator='\r\n')
-            w.writerow(['Jour', 'Projet', 'Heures'])
+            w.writerow(['Jour', 'Projet', 'Heures', 'Heures_avec_pauses', 'Heures_a_saisir'])
             for j, liste in jours.items():
                 par: dict[str, float] = {}
                 for e in liste:
                     par[e.projet] = par.get(e.projet, 0) + e.duree
                 for p, s in par.items():
-                    w.writerow([f'{j:%Y-%m-%d}', p, f'{s / 3600:.2f}'.replace('.', ',')])
+                    w.writerow([f'{j:%Y-%m-%d}', p, heures(s).replace('.', ','), heures(avec_pauses(j, p)).replace('.', ','),
+                                f'{a_saisir[j].get(p, 0):.1f}'.replace('.', ',')])
     return chemin
 
 

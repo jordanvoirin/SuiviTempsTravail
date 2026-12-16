@@ -273,3 +273,51 @@ def test_supprimer_tranche(c):
     assert s.note == c.NOTE_TRANCHE_SUPPRIMEE
     c.supprimer_saisie(i)
     assert c.totaux(c.lire_echantillons(j, j, c.Classement())).par_projet == {'Mandat A': 23 * 600, 'Mandat D': 600}
+
+
+# ---------- Pauses réparties sur les activités ----------
+def _deux_jours_avec_pauses(c):
+    j1, j2 = datetime(2026, 12, 9), datetime(2026, 12, 10)
+    def saisie(j, h, minutes, projet, nature='Discussion'):
+        c.ajouter_saisie(j.replace(hour=h), j.replace(hour=h) + timedelta(minutes=minutes), projet, nature)
+    saisie(j1, 8, 45, 'A')
+    saisie(j1, 9, 15, 'B')
+    saisie(j1, 10, 15, c.CATEGORIE_PAUSE, 'Pause')
+    saisie(j1, 11, 5, c.CATEGORIE_PAUSE, 'Toilettes')
+    saisie(j1, 13, 30, 'Personnel', 'Personnel')   # non compté, ne reçoit rien
+    saisie(j2, 8, 50, 'B')
+    saisie(j2, 9, 10, c.CATEGORIE_PAUSE, 'Pause')
+    return j1.date(), j2.date()
+
+
+def test_repartir_pauses(c):
+    j1, j2 = _deux_jours_avec_pauses(c)
+    ech = c.lire_echantillons(j1, j2, c.Classement())
+    # Jour 1 : 20 min sur A (3/4) et B (1/4) ; jour 2 : 10 min, tout sur B
+    assert c.repartir_pauses(ech) == {j1: {'A': 900, 'B': 300}, j2: {'B': 600}}
+    assert c.repartir_pauses([]) == {}
+    seules = [e for e in ech if e.jour == j2 and e.projet == c.CATEGORIE_PAUSE]
+    assert c.repartir_pauses(seules) == {j2: {c.CATEGORIE_PAUSE: 600}}
+
+
+def test_rapport_pauses_reparties(c):
+    import csv
+    import suivi_temps.rapport as rapport
+    rapport = importlib.reload(rapport)
+    j1, j2 = _deux_jours_avec_pauses(c)
+    html = rapport.generer(j1, j2).read_text(encoding='utf-8-sig')
+    assert 'Pauses réparties sur les activités' in html and 'Par jour, pauses comprises' in html
+    with open(c.RAPPORTS / f'recap_{j1}_{j2}.csv', encoding='utf-8-sig', newline='') as f:
+        lignes = [tuple(r.values()) for r in csv.DictReader(f, delimiter=';')]
+    assert sorted(lignes) == sorted([
+        (str(j1), 'A', '0,75', '1,00', '1,0'), (str(j1), 'B', '0,25', '0,33', '0,3'), (str(j1), 'Pauses', '0,33', '0,00', '0,0'),
+        (str(j2), 'B', '0,83', '1,00', '1,0'), (str(j2), 'Pauses', '0,17', '0,00', '0,0')])
+    assert 'Heures à saisir' in html
+
+
+def test_heures_dixiemes(c):
+    assert c.heures_dixiemes({'A': 5.4 * 3600}) == {'A': 5.4}
+    # 3 × 1.25 h = 3.75 h : arrondis séparément 1.3 + 1.3 + 1.3 = 3.9 ; ici la somme reste 3.8
+    h = c.heures_dixiemes({'A': 4500, 'B': 4500, 'C': 4500})
+    assert h == {'A': 1.3, 'B': 1.3, 'C': 1.2} and round(sum(h.values()), 1) == 3.8
+    assert c.heures_dixiemes({}) == {}
