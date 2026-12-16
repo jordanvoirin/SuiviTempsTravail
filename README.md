@@ -72,6 +72,11 @@ L'icône près de l'horloge change de couleur selon l'état :
   passée* permet de choisir le jour ; une discussion qui passe minuit peut être terminée.
 - **Rapports** (menu Démarrer ou clic droit) : page HTML par projet, par jour, déroulé de la
   journée, temps sans projet identifié, et un CSV des heures par projet et par jour.
+  *Pauses réparties sur les activités* : les pauses et toilettes d'un jour sont ajoutées aux activités du
+  même jour (temps sans projet compris), en proportion de leur durée. Dans le CSV, c'est la colonne
+  `Heures_avec_pauses` ; ne pas l'additionner à `Heures`.
+  *Heures à saisir* : par jour et par activité, en heures décimales (5.4), pauses comprises, arrondies au
+  dixième de sorte que la somme du jour tombe juste (colonne `Heures_a_saisir` du CSV).
 
 ## Modules
 
