@@ -139,9 +139,56 @@ def liste_projets(projets: list[str], texte: str = '') -> QtWidgets.QComboBox:
     return cb
 
 
+class _SelectionAuto:
+    """Un clic ou Tab sélectionne la partie visée (heures, minutes, jour…) : on tape par-dessus directement.
+    Sans cela Qt refuse les chiffres quand la partie est déjà pleine. 0930, 930 ou 9.30 donnent 09:30."""
+
+    def _preparer(self):
+        self.lineEdit().installEventFilter(self)
+
+    def _selectionner(self, depuis_la_droite: int):
+        """Sélectionne une partie numérique : 0 = la dernière (minutes ou année). On compte depuis la droite
+        car la date commence par le jour abrégé (« mar. »), qui ne se tape pas."""
+        n = 2 if self.displayedSections() & self.HourSection else 3
+        self.setCurrentSectionIndex(self.sectionCount() - 1 - min(depuis_la_droite, n - 1))
+        self.setSelectedSection(self.currentSection())
+
+    def _selectionner_au_curseur(self):
+        apres = self.lineEdit().text()[self.lineEdit().cursorPosition():]
+        self._selectionner(sum(apres.count(x) for x in '.: '))
+
+    def eventFilter(self, objet, e):
+        if objet is self.lineEdit() and e.type() == QtCore.QEvent.MouseButtonRelease and e.button() == Qt.LeftButton:
+            QtCore.QTimer.singleShot(0, self._selectionner_au_curseur)   # après le placement du curseur par Qt
+        return super().eventFilter(objet, e)
+
+    def focusInEvent(self, e):
+        super().focusInEvent(e)
+        if e.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.OtherFocusReason):
+            self._selectionner(99)   # la première
+
+    def keyPressEvent(self, e):
+        if e.text() and e.text() in '.,:hH' and self.currentSection() == self.HourSection:
+            self.setSelectedSection(self.MinuteSection)   # séparateur : passer aux minutes
+            return
+        super().keyPressEvent(e)
+
+
+class ChampHeure(_SelectionAuto, QtWidgets.QTimeEdit):
+    def __init__(self, valeur: QtCore.QTime):
+        super().__init__(valeur)
+        self.setDisplayFormat('HH:mm')
+        self._preparer()
+
+
+class ChampDate(_SelectionAuto, QtWidgets.QDateEdit):
+    def __init__(self, valeur: QtCore.QDate):
+        super().__init__(valeur)
+        self._preparer()
+
+
 def champ_heure(valeur: datetime) -> QtWidgets.QTimeEdit:
-    t = QtWidgets.QTimeEdit(QtCore.QTime(valeur.hour, valeur.minute))
-    t.setDisplayFormat('HH:mm')
+    t = ChampHeure(QtCore.QTime(valeur.hour, valeur.minute))
     t.setMinimumWidth(78)
     return t
 
@@ -154,7 +201,7 @@ def avec_heure(jour: datetime | date, t: QtWidgets.QTimeEdit) -> datetime:
 
 def champ_date(valeur: date) -> QtWidgets.QDateEdit:
     """Choix d'un jour (calendrier), pas dans le futur."""
-    d = QtWidgets.QDateEdit(QtCore.QDate(valeur.year, valeur.month, valeur.day))
+    d = ChampDate(QtCore.QDate(valeur.year, valeur.month, valeur.day))
     d.setCalendarPopup(True)
     d.setDisplayFormat('ddd dd.MM.yyyy')
     d.setMaximumDate(QtCore.QDate.currentDate())
@@ -234,8 +281,7 @@ class DialogueSaisie(DialogueBase):
         self.note = QtWidgets.QLineEdit(note)
         self.jour = champ_date(debut.date())
         self.t_debut, self.t_fin = champ_heure(debut), champ_heure(fin)
-        self.duree = QtWidgets.QTimeEdit(QtCore.QTime(0, 0))
-        self.duree.setDisplayFormat('H:mm')
+        self.duree = ChampHeure(QtCore.QTime(0, 0))
         self.duree.setToolTip('Durée : la modifier déplace l’heure de fin')
         heures = QtWidgets.QHBoxLayout()
         heures.addWidget(self.t_debut)
