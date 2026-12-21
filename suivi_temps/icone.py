@@ -463,6 +463,58 @@ class DialogueAbsence(DialogueBase):
         return {'debut': d, 'fin': f, 'tache': tache, 'nature': self.choix}
 
 
+class DialogueRapport(DialogueBase):
+    """Choisir le jour (ou la période) du rapport."""
+
+    def __init__(self, icone: QtGui.QIcon):
+        super().__init__('Rapport', icone)
+        self.setMinimumWidth(420)
+        self.bornes: tuple[date, date] | None = None
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.addWidget(label('Rapport de quel jour ?', 'titre'))
+        rapides = QtWidgets.QHBoxLayout()
+        for texte, periode in (("Aujourd'hui", 'Aujourdhui'), ('Hier', 'Hier'), ('Cette semaine', 'Semaine'),
+                               ('Semaine passée', 'SemainePrecedente'), ('Ce mois', 'Mois')):
+            b = bouton(texte, False)
+            b.clicked.connect(lambda _=False, p=periode: self.choisir(*rapport.bornes(p)))
+            rapides.addWidget(b)
+        lay.addLayout(rapides)
+        lay.addSpacing(6)
+        g = QtWidgets.QFormLayout()
+        g.setHorizontalSpacing(12)
+        hier = date.today() - timedelta(days=1)
+        self.du, self.au = champ_date(hier), champ_date(hier)
+        self._du_avant = self.du.date()
+        self.du.dateChanged.connect(self._du_change)
+        g.addRow(label('Jour', 'libelle'), self.du)
+        g.addRow(label("Jusqu'au (facultatif)", 'libelle'), self.au)
+        lay.addLayout(g)
+        h = QtWidgets.QHBoxLayout()
+        h.addStretch()
+        ok, an = bouton('Ouvrir le rapport'), bouton('Annuler', False)
+        ok.setDefault(True)
+        ok.clicked.connect(lambda: self.choisir(date_de(self.du), date_de(self.au)))
+        an.clicked.connect(self.reject)
+        h.addWidget(ok)
+        h.addWidget(an)
+        lay.addLayout(h)
+        self.du.setFocus()
+
+    def _du_change(self, q: QtCore.QDate):
+        """« Jusqu'au » suit le jour choisi, sauf s'il a été changé à la main pour une période."""
+        if self.au.date() == self._du_avant or self.au.date() < q:
+            self.au.setDate(q)
+        self._du_avant = q
+
+    def choisir(self, debut: date, fin: date):
+        if fin < debut:
+            QtWidgets.QMessageBox.information(self, 'Suivi du temps', 'Le dernier jour doit être après le premier.')
+            return
+        self.bornes = (debut, fin)
+        self.accept()
+
+
 class DialogueChoixProjet(DialogueBase):
     def __init__(self, projets: list[str], actuel: str, icone: QtGui.QIcon):
         super().__init__('Je travaille sur…', icone)
@@ -862,7 +914,7 @@ class FenetreJour(QtWidgets.QWidget):
         gp = QtWidgets.QGridLayout(pied)
         gp.setContentsMargins(10, 8, 10, 8)
         self.discussion = bouton('Discussion / réunion…')
-        apres, rap = bouton('Saisie après coup…', False), bouton('Rapport', False)
+        apres, rap = bouton('Saisie après coup…', False), bouton('Rapport…', False, 'Rapport d’aujourd’hui, d’hier ou d’un autre jour')
         corriger = bouton('Corriger…', False, 'Réattribuer des plages, modifier les discussions, jours passés compris')
         self.pause = bouton('Mettre en pause', False, 'Ne plus compter le temps jusqu’à la reprise')
         for i, b in enumerate((self.discussion, apres, corriger)):
@@ -880,7 +932,7 @@ class FenetreJour(QtWidgets.QWidget):
         self.cb.lineEdit().returnPressed.connect(lambda: app.changer_projet(self.cb.currentText()))
         self.discussion.clicked.connect(lambda: app.terminer_discussion() if c.lire_en_cours() else app.demarrer_discussion())
         apres.clicked.connect(app.discussion_passee)
-        rap.clicked.connect(lambda: app.ouvrir_rapport('Aujourdhui'))
+        rap.clicked.connect(app.choisir_rapport)
 
     def remplir_projets(self):
         actuel = self.app.projet_par_defaut()
@@ -966,6 +1018,7 @@ class Suivi(QtCore.QObject):
         m.addSeparator()
         m.addAction('Rapport du jour', lambda: self.ouvrir_rapport('Aujourdhui'))
         m.addAction('Rapport de la semaine', lambda: self.ouvrir_rapport('Semaine'))
+        m.addAction('Rapport d’un autre jour…', self.choisir_rapport)
         m.addAction('Règles de classement', lambda: subprocess.Popen(['notepad.exe', str(c.FICHIER_REGLES)]))
         m.addSeparator()
         m.addAction("Fermer l'icône", self.quitter)
@@ -1284,10 +1337,20 @@ class Suivi(QtCore.QObject):
         return r
 
     def ouvrir_rapport(self, periode: str):
+        self.ouvrir_rapport_dates(*rapport.bornes(periode))
+
+    def ouvrir_rapport_dates(self, debut: date, fin: date):
         try:
-            os.startfile(rapport.generer(*rapport.bornes(periode)))
+            os.startfile(rapport.generer(debut, fin))
         except Exception:
             journaliser(traceback.format_exc())
+
+    def choisir_rapport(self):
+        if self.dialogue:
+            return
+        d = DialogueRapport(self.icone_auto)
+        if self.modal(d) and d.bornes:
+            self.ouvrir_rapport_dates(*d.bornes)
 
     def preparer_menu(self):
         try:

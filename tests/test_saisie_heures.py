@@ -84,3 +84,16 @@ def test_date(ic):
         cliquer(d, position)
         taper(d, texte)
         assert ic.date_de(d) == attendu, (position, d.text())
+
+
+def test_dialogue_rapport(ic):
+    from datetime import timedelta
+    d = ic.DialogueRapport(QtGui.QIcon())
+    d.du.setDate(QtCore.QDate(2026, 12, 14))
+    assert ic.date_de(d.au) == date(2026, 12, 14)              # « jusqu'au » suit le jour choisi
+    d.choisir(ic.date_de(d.du), ic.date_de(d.au))
+    assert d.bornes == (date(2026, 12, 14), date(2026, 12, 14))
+    d = ic.DialogueRapport(QtGui.QIcon())
+    d.findChildren(QtWidgets.QPushButton)[1].click()           # « Hier »
+    hier = date.today() - timedelta(days=1)
+    assert d.bornes == (hier, hier)
