@@ -70,7 +70,8 @@ L'icône près de l'horloge change de couleur selon l'état :
   Les relevés ne sont jamais modifiés : les corrections sont dans `donnees\corrections.csv`.
 - **Saisir une discussion** : début, fin et durée se règlent l'un par l'autre ; *Saisir une discussion
   passée* permet de choisir le jour ; une discussion qui passe minuit peut être terminée.
-- **Rapports** (menu Démarrer ou clic droit) : page HTML par projet, par jour, déroulé de la
+- **Rapports** (menu Démarrer, clic droit, ou *Rapport…* dans la fenêtre du jour pour choisir le jour
+  ou une période) : page HTML par projet, par jour, déroulé de la
   journée, temps sans projet identifié, et un CSV des heures par projet et par jour.
   *Pauses réparties sur les activités* : les pauses et toilettes d'un jour sont ajoutées aux activités du
   même jour (temps sans projet compris), en proportion de leur durée. Dans le CSV, c'est la colonne
